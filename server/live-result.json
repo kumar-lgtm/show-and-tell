@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["action", "message", "verification"],
+  "properties": {
+    "action": { "type": "string", "enum": ["resolve", "ask", "plan", "blocked"] },
+    "message": { "type": "string" },
+    "verification": { "type": "string" }
+  }
+}

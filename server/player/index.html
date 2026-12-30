@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Show and tell</title>
+<style>
+  :root { --ink: #1D1A2F; --deep: #100E1B; --raised: #2A2640; --line: #3B3656; --chalk: #FFF4E0; --muted: #C9C0BA; --tomato: #FF5436; --tint: #FF9C87; --focus: #FFC72C;
+    --sans: "ST Sans", "DM Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--deep); color: var(--chalk); font: 14px/1.4 var(--sans); overflow: hidden; }
+  [hidden] { display: none !important; }
+  .room { position: fixed; inset: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+  header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; min-height: 48px; background: var(--ink); }
+  header b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  header select { max-width: 50vw; }
+  .facts { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .status { margin-left: auto; color: var(--tint); font-size: 13px; white-space: nowrap; }
+  .stage { position: relative; min-height: 0; display: grid; place-items: center; overflow: hidden; }
+  .stage video, .stage img { display: block; background: #000; }
+  .stage img { background: transparent; }
+  .stage canvas { display: block; }
+  .deck { background: var(--ink); padding: 8px 16px calc(12px + env(safe-area-inset-bottom)); display: grid; gap: 8px; }
+  .track { position: relative; height: 52px; border-radius: 8px; background: var(--deep); cursor: pointer; touch-action: none; }
+  .track canvas { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 8px; }
+  .track .range { position: absolute; top: 0; bottom: 0; background: rgba(255, 244, 224, .14); border: solid var(--chalk); border-width: 0 1px; }
+  .track .head { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--chalk); border-radius: 1px; pointer-events: none; }
+  .track button.pin { position: absolute; top: -4px; width: 16px; height: 16px; margin-left: -8px; padding: 0; min-width: 0; min-height: 0; border: 2px solid var(--ink); border-radius: 50%; background: var(--tomato); }
+  .track button.pin::after { content: ""; position: absolute; inset: -14px -6px -20px; }
+  .track button.pin[data-done] { background: var(--muted); }
+  .row { display: flex; align-items: center; gap: 4px; min-height: 44px; padding-right: 290px; }
+  button, select { font: inherit; color: inherit; background: transparent; border: 0; border-radius: 8px; min-width: 36px; min-height: 36px; padding: 0 8px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+  select { background: var(--raised); padding: 0 6px; }
+  option { background: var(--ink); color: var(--chalk); }
+  button:hover, select:hover { background: var(--raised); }
+  button[aria-pressed=true] { background: var(--raised); box-shadow: inset 0 0 0 1px var(--tomato); }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .time { font-variant-numeric: tabular-nums; margin: 0 8px; white-space: nowrap; min-width: 172px; }
+  .time span { color: var(--muted); }
+  .gap { width: 12px; flex: none; }
+  .volume { width: 84px; accent-color: var(--chalk); }
+  .problem { max-width: 46ch; padding: 24px; text-align: center; color: var(--muted); }
+  .problem b { display: block; color: var(--chalk); margin-bottom: 6px; }
+  @media (max-width: 860px) {
+    header { padding: 8px 12px; } .facts { display: none; }
+    .deck { padding-inline: 12px; }
+    /* Time and sound, then moving through it, then marking a part. The toolbar's
+       own button sits in the bottom right corner. */
+    .row { flex-wrap: wrap; row-gap: 2px; padding-right: 0; }
+    button, select { min-width: 44px; min-height: 44px; }
+    .time { order: -2; min-width: 0; flex: 1; margin: 0 4px; } #mute { order: -1; } .volume, .gap { display: none; }
+    .row::before { content: ""; order: 0; flex: 0 0 100%; height: 0; }
+    .row::after { content: ""; order: 2; flex: 0 0 100%; height: 0; }
+    #loop { order: 1; } #in, #out, #clear, #speed { order: 3; }
+  }
+</style>
+</head>
+<body>
+<div class="room">
+  <header data-feedback-toolbar><b id="name"></b><select id="files" aria-label="File" hidden></select><span class="facts" id="facts"></span><span class="status" id="status" role="status"></span></header>
+  <main class="stage" id="stage"></main>
+  <section class="deck" id="deck" data-feedback-toolbar aria-label="Player" hidden>
+    <div class="track" id="track" role="slider" tabindex="0" aria-label="Position"><canvas></canvas><div class="range" hidden></div><div class="head"></div></div>
+    <div class="row">
+      <button id="play" aria-label="Play"></button>
+      <span class="time" id="time"></span>
+      <button id="back" class="film" aria-label="Previous frame" title="Previous frame (←). With Shift, one second"></button>
+      <button id="next" class="film" aria-label="Next frame" title="Next frame (→). With Shift, one second"></button>
+      <button id="cutback" class="cuts wide" aria-label="Previous cut" title="Previous cut ([)"></button>
+      <button id="cutnext" class="cuts wide" aria-label="Next cut" title="Next cut (])"></button>
+      <span class="gap wide"></span>
+      <button id="in" class="wide" title="Start of a part (I)">In</button>
+      <button id="out" class="wide" title="End of a part (O)">Out</button>
+      <button id="clear" class="wide" title="Forget this part" hidden>Clear part</button>
+      <button id="loop" class="wide" aria-pressed="false" title="Repeat this part, or the whole thing" aria-label="Repeat"></button>
+      <span class="gap wide"></span>
+      <select id="speed" class="wide" aria-label="Speed"><option value="0.25">¼ speed</option><option value="0.5">½ speed</option><option value="1" selected>Normal</option><option value="1.5">1½ speed</option><option value="2">2× speed</option></select>
+      <button id="mute" class="sound" aria-label="Mute"></button>
+      <input id="volume" class="sound wide volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volume">
+    </div>
+  </section>
+</div>
+<script type="module" src="/__player/player.js"></script>
+</body>
+</html>

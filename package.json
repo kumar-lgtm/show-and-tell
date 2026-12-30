@@ -1,0 +1,93 @@
+{
+  "name": "@kumar-lgtm/show-and-tell",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Show and tell: a review toolbar for your local dev server. Reviewers comment, talk, edit text and tweak styles in the page; a coding agent reads, answers and resolves the notes from the terminal.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kumar-lgtm/show-and-tell.git"
+  },
+  "homepage": "https://github.com/kumar-lgtm/show-and-tell#readme",
+  "bin": {
+    "show-and-tell": "./bin/show-and-tell.mjs"
+  },
+  "exports": {
+    "./vite": "./integrations/vite.js",
+    "./astro": "./integrations/astro.js",
+    "./next": "./integrations/next.js",
+    "./react": "./integrations/react.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "bin",
+    "server",
+    "integrations",
+    "skill",
+    "dist",
+    "example",
+    "docs/agent-reference.md",
+    "docs/agent-setup.md",
+    "docs/interactive-review.md",
+    "docs/revisions.md",
+    "docs/studio.md",
+    "docs/personal-direction.md",
+    "docs/films-and-games.md",
+    "docs/verified-review.md",
+    "docs/brand.md",
+    "docs/annotation-engine.md",
+    "docs/engine-origin.md",
+    "docs/voice/editor-390.png",
+    "scripts/voice-transcribe-local.py",
+    "scripts/prototype.mjs",
+    "AGENTS.md",
+    "NOTICE.md",
+    "README.md",
+    "VOICE.md",
+    "LICENSE",
+    "SECURITY.md"
+  ],
+  "engines": {
+    "node": ">=22.5"
+  },
+  "scripts": {
+    "build": "node toolbar/build.mjs && node toolbar/verify.mjs",
+    "test": "node --test --no-warnings 'test/*.test.mjs'",
+    "bench:projects": "node scripts/bench-projects.mjs",
+    "bench:review": "node scripts/bench-review.mjs",
+    "prototype": "node scripts/prototype.mjs",
+    "listen:prototype": "node scripts/review-listener.mjs",
+    "test:browser": "SHOW_AND_TELL_BROWSER_TESTS=1 node --test --no-warnings --test-concurrency=3 'test/*browser.test.mjs'"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "react": "18.3.1",
+    "three": "0.186.1"
+  },
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
+  "keywords": [
+    "code-review",
+    "design-review",
+    "coding-agent",
+    "claude-code",
+    "codex",
+    "mcp",
+    "vite-plugin",
+    "astro-integration",
+    "nextjs",
+    "feedback",
+    "annotations",
+    "dev-tools"
+  ],
+  "bugs": {
+    "url": "https://github.com/kumar-lgtm/show-and-tell/issues"
+  }
+}

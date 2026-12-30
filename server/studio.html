@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Visual revisions · Show and tell</title>
+<link rel="stylesheet" href="/studio.css"><script defer src="/studio.js"></script>
+</head>
+<body>
+<header><div><b><i aria-hidden="true">✳</i> Show and tell</b> <span class="muted">/</span> Visual revisions</div>
+<div class="row"><span id="usage"></span><button id="pause" hidden>Pause</button><button id="inbox">Inbox</button></div></header>
+<main>
+<section class="board">
+<div class="row between"><h1 id="project">Studio</h1><div class="row">
+<select id="screen" aria-label="Preview size"><option value="desktop">Desktop</option><option value="phone">Phone</option><option value="tablet">Tablet</option></select>
+<button id="refresh">Reload</button></div></div>
+<div class="row tools">
+<select id="tool" aria-label="Tool"><option value="select">Select</option><option value="click">Interact</option><option value="move">Drag to move</option><option value="resize">Drag to resize</option><option value="sketch">Sketch a box</option></select>
+<button id="up" title="Scroll previews up">↑</button><button id="down" title="Scroll previews down">↓</button>
+<select id="key" aria-label="Replay a key"><option value="">Send key…</option></select>
+<select id="duration" aria-label="Hold key"><option value="0">Tap</option><option value="250">Hold ¼ s</option><option value="500">Hold ½ s</option><option value="1000">Hold 1 s</option></select>
+<button id="undo">Undo step</button><button id="reset">Reset</button>
+</div>
+<details id="scene" hidden><summary>Scene and camera</summary>
+<label>Preview camera<select id="zoom"><option value="1">Original</option><option value="1.5">1.5×</option><option value="2">2×</option><option value=".75">0.75×</option></select></label>
+<p id="graph"></p></details>
+<details id="motion"><summary>Motion and replay</summary>
+<div class="row"><select id="player" aria-label="Playback"><option value="media">Video or audio</option><option value="host">Timeline / HyperFrames</option></select>
+<label>Seconds <input id="time" type="number" step=".001" min="0" value="0"></label>
+<label>FPS <input id="fps" type="number" min="1" max="240" value="30"></label>
+<button id="prev">−1 frame</button><button id="seek">Seek</button><button id="next">+1 frame</button></div>
+<p>For multiple clips, select the one to seek first. Use your source frame rate.</p>
+<label>Extra approval checks at seconds<input id="samples" placeholder="Optional, e.g. 1.5, 3, 4.2"></label>
+<div id="steps"></div></details>
+<div id="status" role="status">Loading your project…</div>
+<div id="lanes"></div>
+<dialog id="large"><div class="row" id="switcher"></div><img id="full" alt="Expanded preview"></dialog>
+<div class="row between"><h2>Versions</h2><button id="compare">Compare selected</button></div>
+<div id="versions"></div>
+<details><summary>Revision history</summary><div id="history"></div></details>
+</section>
+<aside>
+<div id="focus"></div>
+<h2>Direct an edit</h2>
+<p id="hint">Select an element in a preview. Switch to Interact to replay a click across versions.</p>
+<button id="branch">Start a worktree</button>
+<div id="editor" hidden>
+<label>Target<input id="selector" readonly></label>
+<div class="row"><select id="property" aria-label="Property"></select><span id="current"></span></div>
+<label>New value<input id="value" placeholder="One value or up to three with |"></label>
+<div id="draft"></div>
+<button class="primary" id="generate">Try another</button>
+<div id="assistant" hidden>
+<label>Direction<textarea id="brief" maxlength="400" placeholder="Try a more compact title"></textarea></label>
+<div class="row"><select id="count" aria-label="Alternatives"><option value="1">One</option><option value="2">Two</option><option value="3">Three</option></select>
+<button id="suggest">Suggest</button></div>
+<p id="disclosure"></p><div id="suggestions"></div></div>
+</div>
+<div id="review" hidden>
+<h2>Review this version</h2>
+<div id="edits"></div>
+<label>Note<textarea id="note" maxlength="500" placeholder="Select a point and describe the change"></textarea></label>
+<div class="row"><button id="keep">Keep this</button><button id="change">Change this</button></div>
+<div id="notes"></div><button id="handoff">Download agent brief</button>
+<details><summary>Combine with another version</summary><div id="sources"></div><button id="combine">Combine</button></details>
+<div class="row"><button id="check" class="primary">Check for approval</button><button id="reject">Set aside</button></div>
+<div id="result" role="status"></div>
+<button hidden class="primary" id="approve">Approve</button>
+</div>
+<details id="rules"><summary>Creative constraints</summary>
+<p>Lock a file, preserve an exact phrase, or protect an element’s pixels in Studio. Other rules guide the model.</p>
+<label>Kind<select id="kind"><option>preserve</option><option>lock</option><option>region</option><option>avoid</option><option>match</option><option>explore</option></select></label>
+<label id="pathLabel">Tracked path<input id="path"></label>
+<label id="ruleLabel">Direction or literal<input id="rule" maxlength="240"></label>
+<select id="scope" hidden aria-label="Apply to"><option value="target">This element</option><option value="page">This page</option><option value="global">Apply globally</option></select>
+<button id="saveRule">Save rule</button>
+<div id="saved"></div></details>
+</aside>
+</main>
+<dialog id="queue"><button id="close">Close</button><h2>Needs your attention</h2><div id="budget"></div><div id="attention"></div></dialog>
+</body></html>

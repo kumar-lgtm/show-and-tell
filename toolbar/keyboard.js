@@ -1,0 +1,294 @@
+/**
+ * Who has the keyboard: the project, or Review.
+ *
+ * One key does one thing. While the toolbar is closed every key is the
+ * project's, except the one that opens it. While it is open (Review) the page
+ * holds its place: a letter picks a tool, a key typed in a note stays in the
+ * note, and the page's own shortcuts hear neither the press nor the release.
+ *
+ * Every shortcut goes through `decide()` here. It runs from the guard
+ * (server/key-guard.js), first in line on window, and gives each key one of:
+ *
+ *   pass    the project's. Nothing of ours acts on it.
+ *   claim   a review command: stopped at once, run once, its release swallowed.
+ *   hide    ours to handle where it lands (a note's Enter, Escape, a menu's
+ *           arrows). It travels as usual and the page's listeners skip it.
+ *   stop    the browser's own default is all it needs (a key that is part of
+ *           composing a character, a held Escape). No listener hears it.
+ *
+ * A key belongs to whoever heard it go down. A game's held arrow is let go of
+ * in the game even if Review opened meanwhile; a T that opened Tweak is never
+ * heard by the page as a release.
+ *
+ * What a page can do (all optional):
+ *
+ *   document.addEventListener('show-and-tell:keys', (e) => e.detail.owner)  // 'review' | 'project'
+ *   window.__SHOW_AND_TELL__.keys.owner
+ *   window.__SHOW_AND_TELL__.keys.owns(event)   // true: this key is Review's. For a listener that
+ *                                               // was there before the toolbar and can't be silenced.
+ *   window.__SHOW_AND_TELL__ = { keyboard: { pause() {}, resume() {} } }    // called as Review opens and closes
+ *   window.__SHOW_AND_TELL__ = { keys: { launcher: false } }                // before the toolbar loads: see DEFAULTS
+ *   <div data-show-and-tell-keys>               // keys pressed in here stay the page's during Review
+ *   <div data-show-and-tell-keys="Space,ArrowLeft,i">   // only these do
+ */
+import { installKeyGuard } from '../server/key-guard.js';
+
+/** The two key maps. A letter not in the map does nothing in Review. */
+export const MAPS = {
+  review: { comment: 'C', edit: 'E', tweak: 'T', voice: 'V', inbox: 'I', help: '?' },
+  // The keys from before. Clear and Send have a button and no key in either map.
+  classic: { comment: 'N', edit: 'T', tweak: 'D', voice: 'V', layout: 'L', pause: 'P', markers: 'H', copy: 'C', help: '?' },
+};
+/** `launcher` is a KeyboardEvent.code, or '' for none. `alias` is Cmd or Ctrl, Shift, F. */
+export const DEFAULTS = { map: 'review', launcher: 'Backquote', alias: true };
+// Browser-local, like the toolbar's position: a `show-and-tell-*` key would ride the KV bridge to every reviewer.
+const STORE = () => 'feedback-toolbar-keys:' + (window.__SAT_PROJECT__ || location.pathname);
+const USED_BEFORE = ['feedback-toolbar-reviewer', 'feedback-toolbar-placed', 'feedback-toolbar-position'];
+
+const NAMES = { Backquote: '`', Slash: '/', Backslash: '\\', Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Semicolon: ';', Quote: "'", Comma: ',', Period: '.' };
+/** What a key is called: `KeyR` is R. */
+export const keyName = (code) => NAMES[code] || String(code || '').replace(/^(Key|Digit)(?=.$)/, '');
+
+/** Settings that can be used, whatever was stored or passed in. */
+export function cleanKeys(...sources) {
+  const out = { ...DEFAULTS };
+  for (const s of sources) {
+    if (!s || typeof s !== 'object') continue;
+    if (Object.hasOwn(MAPS, s.map)) out.map = s.map;
+    if (s.launcher === false || s.launcher === '') out.launcher = '';
+    else if (typeof s.launcher === 'string' && canLaunch(s.launcher)) out.launcher = s.launcher;
+    if (typeof s.alias === 'boolean') out.alias = s.alias;
+  }
+  return out;
+}
+/** Keys that move, type, confirm or modify can't open the toolbar; nor can a letter that is a tool in either map. */
+export function canLaunch(code) {
+  if (!/^[A-Za-z0-9]{2,24}$/.test(code) || /^(Escape|Enter|NumpadEnter|Tab|Space|Backspace|Delete|Home|End|Page.*|Arrow.*|Shift.*|Control.*|Alt.*|Meta.*|OS.*|CapsLock|Fn|Unidentified)$/.test(code)) return false;
+  return !Object.values(MAPS).some((m) => Object.values(m).some((k) => code === 'Key' + k));
+}
+
+/** The letter of a press, whatever the alphabet: the key's place on the board when it types no Latin letter. */
+export function letterOf(e) {
+  const k = e.key || '';
+  if (k.length === 1 && k.charCodeAt(0) > 127 && /^Key[A-Z]$/.test(e.code || '')) return e.code.slice(3);
+  return k.length === 1 ? k.toUpperCase() : k;
+}
+/** The action a bare key has in a map, or ''. */
+export function actionFor(e, map) {
+  const k = letterOf(e);
+  if (e.shiftKey && k !== '?') return '';
+  return Object.keys(MAPS[map]).find((a) => MAPS[map][a] === k) || '';
+}
+
+const PRESSED = /^(button|checkbox|radio|range|color|file|submit|reset|image)$/;
+/**
+ * Is this key text? Asked of the real target, through open shadow roots:
+ * `contenteditable="plaintext-only"`, a textbox role and a select's
+ * type-to-find count. A focused component with a closed root says nothing about
+ * what is inside it, so it gets the benefit of the doubt.
+ */
+export function typing(e) {
+  const t = e.composedPath()[0];
+  if (!(t instanceof Element)) return false;
+  if (t.isContentEditable) return true;
+  if (t.localName === 'input') return !PRESSED.test(t.type);
+  if (t.closest('textarea,select,[role=textbox],[role=searchbox],[role=combobox],[role=spinbutton]')) return true;
+  return t.localName.includes('-') && !t.shadowRoot && t.matches(':focus');
+}
+
+const SHELL = '[data-sat-toolbar] .sat-shell';
+const CHROME = '[data-feedback-toolbar],[data-sat-root],[data-annotation-popup],[data-annotation-marker]';
+const shell = () => document.querySelector(SHELL);
+const expanded = (s = shell()) => !!s && /expanded/.test(s.className);
+const inChrome = (e) => e.composedPath().some((n) => n instanceof Element && n.matches(CHROME));
+const inPageText = (e) => !!window.__SAT_EDIT__?.active && e.composedPath().some((n) => n instanceof Element && n.matches('[data-sk-edit]'));
+const recording = () => !!window.__SAT_VOICE_RECORDING__ && window.__SAT_VOICE_KIND__ === 'session';
+const checking = () => !!window.__SAT_CHECK__?.showing?.();
+/** A dialog of ours on screen with the toolbar closed: the agent's question, Check. */
+const dialogUp = () => [...document.querySelectorAll('.sk-edit-ui')].some((h) => [...(h.shadowRoot?.querySelectorAll('[role=dialog]') || [])].some((n) => n.getClientRects().length > 0));
+
+/** 'review' or 'project'. While Talk lets the reviewer use the page, the project has the keys back. */
+export function owner() {
+  if (recording() && !window.__SAT_VOICE_POINT__) return 'project';
+  return expanded() || checking() || document.querySelector('[data-annotation-popup]') ? 'review' : 'project';
+}
+
+const commands = {};
+/** What each action does. A name with no command is not a shortcut. */
+export const setCommands = (more) => { Object.assign(commands, more); };
+
+let guard = null, config = {}, settings = cleanKeys(), stored = null, capture = null, was = 'project', entry = null, usedBefore = false;
+const held = new Map(); // physical key → what its press was
+const PASS = { kind: 'pass' }, HIDE = { kind: 'hide' }, STOP = { kind: 'stop' }, CLAIM = { kind: 'claim' };
+const theirs = new WeakSet();
+/** Was this press given to the page? Asked by handlers of ours that hear it all the same. */
+export const isTheirs = (e) => theirs.has(e);
+const idOf = (e) => e.code || e.key;
+const chord = (e) => settings.alias && (e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && letterOf(e) === 'F';
+function launches(e) {
+  if (!settings.launcher) return false;
+  // A game also takes it with Shift or Ctrl held, to run or crouch, and knows when that is a character instead.
+  const game = window.__SAT_GAME__;
+  if (game?.key) return game.opens(e);
+  return e.code === settings.launcher && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && !typing(e);
+}
+/** A part of the page that keeps its keys during Review: a player's controls. */
+function pagesOwn(e) {
+  const at = e.composedPath().find((n) => n instanceof Element && n.hasAttribute('data-show-and-tell-keys'));
+  if (!at) return false;
+  const list = at.getAttribute('data-show-and-tell-keys').split(',').map((k) => k.trim().toLowerCase()).filter(Boolean);
+  return !list.length || list.includes(e.key === ' ' ? 'space' : String(e.key).toLowerCase());
+}
+
+/** What a key is, with nothing done about it. */
+function decide(e) {
+  const id = idOf(e), before = held.get(id);
+  if (e.type !== 'keydown') return before || PASS;
+  if (e.repeat && before) return before === HIDE && e.key === 'Escape' ? CLAIM : before;
+  if (capture) return { kind: 'claim', run: capture };
+  const composing = e.isComposing || e.keyCode === 229, text = typing(e), review = owner() === 'review';
+  // The closed toolbar is a button on the page: Enter and Space press it, and every other key is the project's.
+  const s = shell(), onButton = !!s && !expanded(s) && e.composedPath()[0] === s;
+  const ours = !onButton && inChrome(e) || inPageText(e);
+  if (composing) return ours ? STOP : PASS;
+  const handled = e.defaultPrevented; // a listener from before ours has used it
+  if (!handled && s && !e.repeat && (chord(e) || launches(e))) return { kind: 'claim', run: toggle };
+  const altGr = !!e.getModifierState?.('AltGraph'), bare = !e.metaKey && !e.ctrlKey && !e.altKey && !altGr;
+  // Always Review's, even from a field on the page, or there would be no way back out of it. One press, one layer.
+  if (e.key === 'Escape') return review || ours || recording() && !text || dialogUp() ? HIDE : PASS;
+  if (onButton && bare && (e.key === 'Enter' || e.key === ' ')) return HIDE;
+  if (pagesOwn(e)) return PASS;
+  if (ours && text) return HIDE;
+  if (review && !text) {
+    const action = bare && !handled && !e.repeat && expanded(s) && !recordingPaused() ? actionFor(e, settings.map) : '';
+    if (action && commands[action]) return { kind: 'claim', run: () => commands[action](), action };
+    if (bare) return HIDE;
+  }
+  // Cmd or Ctrl with a letter is the page's or the browser's, from a button of ours too. With Enter it is Send.
+  return ours && (bare || e.key === 'Enter') ? HIDE : PASS;
+}
+const recordingPaused = () => recording() && !window.__SAT_VOICE_POINT__;
+
+/**
+ * On a page whose scripts ran before the guard, `hide` only reaches listeners
+ * added since. A key no listener of ours needs is stopped outright instead,
+ * which also covers the page's older ones below window.
+ */
+function onlyTheBrowser(e) {
+  const t = e.composedPath()[0], k = e.key;
+  if (!(t instanceof Element) || !(k.length === 1 || /^(Arrow|Page|Home$|End$|Backspace$|Delete$)/.test(k))) return false;
+  if (inChrome(e) || inPageText(e)) {
+    // With a deferred loader we stop plain editing keys before the page's
+    // listeners. Option + up/down belongs to the note's target selector.
+    if (t.matches('textarea.sat-field') && t.closest('[data-annotation-popup]') &&
+        e.altKey && !e.ctrlKey && !e.metaKey && (k === 'ArrowUp' || k === 'ArrowDown')) return false;
+    if (t.localName === 'textarea') return true;
+    return typing(e) && k.length === 1 && k !== ' ';
+  }
+  return t === document.body && !checking() && !document.querySelector('[data-sk-arrange]');
+}
+
+function onKey(e) {
+  const v = decide(e), id = idOf(e);
+  if (e.type === 'keyup') held.delete(id);
+  // Not a repeat: one of a key the project is holding is hidden in a note, but its release is still the project's.
+  else if (e.type === 'keydown' && !e.repeat) { if (v === PASS) held.delete(id); else held.set(id, { claim: CLAIM, stop: STOP, hide: HIDE }[v.kind]); }
+  if (v.kind === 'pass') { theirs.add(e); return; }
+  // A key released after focus returned to the page is still ours. Inline
+  // edits live under the project's own DOM listeners. Keep native editing
+  // (beforeinput and input), without bubbling the key through the project.
+  if (v.kind === 'hide' && !inChrome(e)) {
+    const line = inPageText(e) && e.composedPath().find(n => n?.matches?.('[data-sk-edit]'));
+    if (line && e.key !== 'Escape') {
+      window.__SAT_EDIT__?.handleKey?.(e, line);
+      e.stopImmediatePropagation();
+      return;
+    }
+    if (e.type === 'keyup') { e.stopImmediatePropagation(); return; }
+  }
+  if (v.kind === 'hide' && (guard.early || !onlyTheBrowser(e))) { guard.hide(e); return; }
+  e.stopImmediatePropagation();
+  if (v.kind !== 'claim') return;
+  e.preventDefault();
+  if (v.run && !e.repeat) v.run(e);
+}
+
+// ---- in and out of Review ----------------------------------------------------
+const deepFocus = () => { let a = document.activeElement; while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement; return a; };
+const ofPage = (n) => !!n && n !== document.body && n !== document.documentElement && !n.closest?.(CHROME) && !n.getRootNode().host?.matches?.(CHROME);
+/** Remember what had focus, for `leave`. `by` is 'key', 'pointer' for a press on the closed toolbar, or 'button' for Enter on it. */
+export function arrive(by) { const a = deepFocus(); entry = { by, from: ofPage(a) ? a : null, body: !a || a === document.body }; }
+/** Open or close the toolbar. A note with words in it keeps it open (review-tools.js). */
+export function toggle() {
+  const s = shell(); if (!s) return;
+  if (!expanded(s)) { arrive('key'); s.click(); } else s.querySelector('.sat-controls > :last-child button')?.click();
+  // The component renders in a microtask.
+  setTimeout(changed, 0);
+}
+/**
+ * The toolbar has just closed: put focus back where it was before Review.
+ * False when there is nowhere to go back to, and the closed toolbar should have it.
+ */
+export function leave() {
+  const { from, by, body } = entry || {}; entry = null;
+  if (from?.isConnected && from.getClientRects().length) { from.focus({ preventScroll: true }); if (deepFocus() === from) return true; }
+  // Opened with a key while playing or presenting: the page itself had it, and Space must not press the toolbar.
+  if (by === 'key' && body) { const a = document.activeElement; if (a && a !== document.body) a.blur(); return true; }
+  return false;
+}
+
+/** Tell the page, and the reviewer, when the keyboard changes hands. */
+export function changed() {
+  const now = owner(); if (now === was) return;
+  was = now;
+  try { window.__SHOW_AND_TELL__?.keyboard?.[now === 'review' ? 'pause' : 'resume']?.(); } catch (e) { console.error(e); }
+  document.dispatchEvent(new CustomEvent('show-and-tell:keys', { detail: { owner: now, by: entry?.by } }));
+}
+
+// ---- settings ----------------------------------------------------------------
+const read = () => { try { return JSON.parse(localStorage.getItem(STORE())); } catch { return null; } };
+export const keySettings = () => ({ ...settings });
+/** Was the page here first? Then some of its own shortcuts can't be silenced. */
+export const late = () => !guard?.early;
+export function setKeys(patch) {
+  stored = { ...(stored || {}), ...patch };
+  settings = cleanKeys(config, stored);
+  try { localStorage.setItem(STORE(), JSON.stringify(stored)); } catch { /* this page only */ }
+  document.dispatchEvent(new CustomEvent('show-and-tell:keys-change'));
+}
+/** The key an action has now, or ''. */
+export const keyFor = (action) => MAPS[settings.map][action] || '';
+export const launcherName = () => keyName(settings.launcher);
+/** For aria-keyshortcuts on the closed toolbar. */
+export const launchKeys = () => [launcherName(), settings.alias && 'Meta+Shift+F Control+Shift+F'].filter(Boolean).join(' ');
+/** The next key pressed goes to `take(code)`, and nowhere else. Returns a way to stop waiting. */
+export function nextKey(take) {
+  const stop = () => { capture = null; };
+  capture = (e) => { if (/^(Shift|Control|Alt|Meta|CapsLock)/.test(e.key)) return; stop(); take(e.key === 'Escape' ? '' : e.code); };
+  return stop;
+}
+/** Someone who reviewed before the keys changed, and hasn't said which they want. Asked once. */
+export function askWhichKeys() {
+  if (!usedBefore || settings.map !== 'review' || stored?.map || stored?.asked) return false;
+  setKeys({ asked: true });
+  return true;
+}
+
+/** Start once, before the toolbar mounts. `from` is the page's or the project's own choice of keys. */
+export function startKeyboard(from) {
+  if (guard) return;
+  installKeyGuard(window); // does nothing when the loader already has
+  guard = window.__SAT_KEYS__;
+  const page = window.__SHOW_AND_TELL__?.keys;
+  config = cleanKeys(from, page); stored = read(); settings = cleanKeys(config, stored);
+  try { usedBefore = !stored && USED_BEFORE.some((k) => localStorage.getItem(k) !== null); } catch { /* no storage */ }
+  guard.on = onKey;
+  // Keys let go of while another window has them are never heard. Nor, on a Mac, is a letter let go of under Cmd.
+  addEventListener('blur', () => held.clear());
+  document.addEventListener('visibilitychange', () => { if (document.hidden) held.clear(); });
+  addEventListener('pointerdown', (e) => { const s = shell(); if (s && !expanded(s) && e.composedPath().includes(s)) arrive('pointer'); }, true);
+  window.__SAT_THEIR_KEY__ = isTheirs; // the component's own Escape (build.mjs)
+  document.addEventListener('show-and-tell:voice-capture', () => setTimeout(changed, 0));
+  document.addEventListener('show-and-tell:slot', changed);
+  window.__SHOW_AND_TELL__ = { ...(window.__SHOW_AND_TELL__ || {}), keys: { get owner() { return owner(); }, get early() { return guard.early; }, owns: (e) => decide(e).kind !== 'pass' } };
+}

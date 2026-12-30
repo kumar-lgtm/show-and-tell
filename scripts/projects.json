@@ -1,0 +1,4 @@
+[
+  {"name":"pricing copy","root":"../example","entry":"fieldnote.html","target":"h1","from":"Pricing that scales with your team","to":"Pricing for every team"},
+  {"name":"phone plan","root":"../example","entry":"fieldnote.html","screen":"phone","target":"#plan-team","from":"Team","to":"Studio"}
+]
