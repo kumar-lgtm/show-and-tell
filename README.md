@@ -7,6 +7,14 @@ at the page and says, types or edits what should change. The agent gets notes
 with source pointers, fixes the code and closes each note, and the reviewer
 watches it happen, checks each fix and reopens what isn't right.
 
+**See a review in 30 seconds.** Move a note from the pencil to Bub,
+rewrite the headline and change the button colour. Send all three requests
+together, then check each one on the page.
+
+https://github.com/user-attachments/assets/0d701b98-2316-4212-ab39-d03d41027506
+
+[Watch on the web](https://www.braveenkumar.com/?project=show-and-tell#sandbox) · The demo uses the CLI and a local script to apply the changes between shots.
+
 Point, talk, type or edit text in place. Voice is local and free: speak a
 review while you click or box parts of the page, then edit a transcript whose
 passages keep their targets ([VOICE.md](VOICE.md)).
