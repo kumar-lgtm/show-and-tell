@@ -125,7 +125,16 @@ export function owner() {
   return expanded() && !usingPage() || checking() || document.querySelector('[data-annotation-popup]') ? 'review' : 'project';
 }
 
-const commands = {};
+// The native toolbar can take a comment before the session supplies the other tools.
+// An explicit shortcut overrides the preference to open in Use the page.
+const commands = {
+  canStart: (action) => action === 'comment',
+  comment() {
+    const native = window.__SAT_NATIVE__;
+    if (native?.arranging) native.stopArrange();
+    if (native?.usingPage) native.usePage(false);
+  },
+};
 /** What each action does. A name with no command is not a shortcut. */
 export const setCommands = (more) => { Object.assign(commands, more); };
 

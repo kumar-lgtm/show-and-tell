@@ -112,6 +112,29 @@ test('the closed toolbar leaves non-tool keys with the project', { skip, timeout
   await done(p);
 });
 
+test('Comment works as soon as the toolbar appears, even while the session is loading', { skip, timeout: 30000 }, async () => {
+  const p = await visit('/', { store: { 'sk-bar-opens': 'page' } });
+  const session = Promise.withResolvers();
+  try {
+    await p.route('**/sessions', async route => { await session.promise; await route.continue(); });
+    await p.reload({ waitUntil: 'domcontentloaded' });
+    await p.locator(SHELL).waitFor();
+    assert.equal(await p.evaluate(() => !!window.__SAT_REVIEW__), false);
+    assert.deepEqual(await press(p, 'c'), SILENT);
+    assert.equal(await isOpen(p), true);
+    assert.equal(await p.evaluate(() => document.documentElement.hasAttribute('data-sat-picking')), true);
+    await note(p);
+    session.resolve();
+    await p.waitForFunction(() => window.__SAT_REVIEW__);
+    assert.equal(await isOpen(p), true);
+    assert.equal(await mode(p), 'comment');
+    assert.deepEqual(p.errors, []);
+  } finally {
+    session.resolve();
+    await p.context().close();
+  }
+});
+
 test('start directly in Comment or Edit, then toggle out without an active tool intercepting the page', { skip, timeout: 45000 }, async () => {
   const p = await visit();
   for (const [key, tool] of [['c', 'comment'], ['e', 'edit']]) {
