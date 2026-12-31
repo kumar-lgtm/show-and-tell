@@ -147,6 +147,12 @@ test('layers while pointing', { skip: !process.env.SHOW_AND_TELL_BROWSER_TESTS, 
     await p.keyboard.down('Alt'); await p.mouse.wheel(0, 100); await reads(p, 'Canvas · Point only');
     await p.waitForTimeout(120); await p.mouse.wheel(0, -100); await reads(p, 'Block · .veil');
     await p.waitForTimeout(120); await p.mouse.wheel(0, 100); await reads(p, 'Canvas · Point only');
+    // A delayed toolbar measurement can arrive while the pointer is still.
+    await p.evaluate(async () => {
+      document.dispatchEvent(new CustomEvent('show-and-tell:insets', { detail: window.__SAT_INSETS__ }));
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    });
+    assert.deepEqual(await tag(p).allTextContents(), ['Canvas · Point only']);
     await p.keyboard.up('Alt'); assert.equal(await p.evaluate(() => scrollY), 0);
     await press(p); assert.equal(await what(p), 'Canvas'); await p.keyboard.press('Escape');
     await over(p, '#stage', 300, 150); await p.keyboard.press('Tab');

@@ -58,7 +58,7 @@ export function planSetup(path, origin, { entry: requested, story, game } = {}) 
   if (mode !== 'server' && (!realPathInside(root, selected) || !statSync(entry).isFile()))
     throw new Error('Choose an HTML file inside the project.');
   const html = mode !== 'server' ? readFileSync(entry,'utf8') : '';
-  if (/<!-- show-and-tell:start|__SAT_THREE__|\/loader\.js\?name=/.test(html))
+  if (html.includes('<!-- show-and-tell:start') || html.includes('__SAT_THREE__') || html.includes('/loader.js?name='))
     throw new Error('This page already has a loader. Use start with --origin to reuse it, or remove the loader before setup.');
   let storyId;
   if (storybook && mode === 'static') {

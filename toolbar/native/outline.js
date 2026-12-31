@@ -84,12 +84,15 @@ export function createOutline(root) {
     }
     update();
   }
-  function moved() {
+  function redraw() {
     if (frame || !groups.size) return;
-    frame = requestAnimationFrame(() => { frame = 0; drop('hover'); for (const g of [...groups.values()]) g.again(); });
+    frame = requestAnimationFrame(() => { frame = 0; for (const g of [...groups.values()]) g.again(); });
   }
+  // Clear on movement, before the next frame can pick a new layer. A toolbar
+  // measurement only needs to reposition the outlines, including the choice.
+  function moved() { drop('hover'); redraw(); }
   addEventListener('scroll', moved, { capture: true, passive: true });
   addEventListener('resize', moved);
-  document.addEventListener('show-and-tell:insets', moved);
+  document.addEventListener('show-and-tell:insets', redraw);
   return { show, element, object, clear: drop, moved };
 }
