@@ -903,7 +903,12 @@ export const markerSpotOf = (key) => markerSpots.get(key) || null;
  */
 const notes = new Map(); // id -> annotation, as the toolbar last rendered it
 const bound = new Map(); // id -> the element it is about
+import { groupMatches } from './reference.js';
 export function noteElement(a) {
+  const el=locateElement(a);
+  return groupMatches(a,el)?el:null;
+}
+function locateElement(a) {
   if (!a) return null;
   const paths = [a.elementPath, a.selector, a.fullPath];
   if (paths.some(path => / >>> |⟨shadow⟩|\[data-/.test(path))) return pickTarget(paths, noteHints(a));
@@ -954,7 +959,7 @@ function noteEntries() {
     // source) and no element to follow has nowhere to sit: it used to be drawn
     // half off the top-left corner, where a keyboard comment then landed on it.
     const target = noteElement(a), placed = Number.isFinite(Number(a.x)) && Number.isFinite(Number(a.y)) && (Number(a.x) !== 0 || Number(a.y) !== 0);
-    const keyed = recordPath(a.elementPath);
+    const keyed = a.reviewContext?.group || recordPath(a.elementPath);
     el.style.visibility = keyed ? (recordVisible(target) ? '' : 'hidden') : !target && !placed ? 'hidden' : '';
     if (keyed && el.style.visibility === 'hidden') continue;
     out.push({ key: 'note:' + a.id, target, el, width: MARKER, touchReach: 22,
@@ -972,13 +977,13 @@ if (typeof window !== 'undefined' && typeof document?.addEventListener === 'func
   markerLayer('notes', noteEntries);
   // Virtualizers swap records without resizing the document.
   const repositionRows = () => {
-    if ([...notes.values()].some(n => recordPath(n.elementPath))) scheduleMarkers();
+    if ([...notes.values()].some(n => n.reviewContext?.group || recordPath(n.elementPath))) scheduleMarkers();
   };
   document.addEventListener('scroll', repositionRows, { capture:true, passive:true });
   if (typeof MutationObserver === 'function') {
     new MutationObserver(changes => {
       if (changes.some(c => c.type === 'attributes' || !c.target.closest?.('[data-sat-root],[data-feedback-toolbar]'))) repositionRows();
-    }).observe(document.documentElement, { subtree:true, childList:true, attributes:true, attributeFilter:RECORD_KEYS });
+    }).observe(document.documentElement, { subtree:true, childList:true, characterData:true, attributes:true, attributeFilter:RECORD_KEYS });
   }
   window.__SAT_MARKER_AT__ = (a) => {
     if (!a?.id || a.isFixed || a.three || a.surface) return null;

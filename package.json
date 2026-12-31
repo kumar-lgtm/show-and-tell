@@ -1,6 +1,6 @@
 {
   "name": "@kumar-lgtm/show-and-tell",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
   "description": "Show and tell: a review toolbar for your local dev server. Reviewers comment, talk, edit text and tweak styles in the page; a coding agent reads, answers and resolves the notes from the terminal.",
@@ -53,7 +53,7 @@
   },
   "scripts": {
     "build": "node toolbar/build.mjs && node toolbar/verify.mjs",
-    "test": "node --test --no-warnings 'test/*.test.mjs'",
+    "test": "node --test --no-warnings --test-concurrency=4 'test/*.test.mjs'",
     "bench:projects": "node scripts/bench-projects.mjs",
     "bench:review": "node scripts/bench-review.mjs",
     "prototype": "node scripts/prototype.mjs",

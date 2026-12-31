@@ -1,3 +1,4 @@
+import { controlGroup, referenceMap } from './reference.js';
 import { returnPoint } from './return.js';
 import { pageRect } from './selector.js';
 import { recentReplay } from './replay.js';
@@ -30,6 +31,8 @@ export function reviewContext(note, selected) {
     const target = selected || pickTarget([note.elementPath, note.selector], noteHints(note));
     if (!target) return context;
     context.view = viewOf(target);
+    context.group = controlGroup(target);
+    context.map = referenceMap(target);
     context.returnPoint = returnPoint(target);
     const r = pageRect(target);
     const css = getComputedStyle(target);

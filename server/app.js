@@ -23,6 +23,7 @@ import { placeCopy } from './copy-place.js';
 import { checkCopyEdits, relativeParts } from './copy-edit.js';
 import { createFreshness } from './freshness.js';
 import { hasPreviewPage } from './pages.js';
+import { cleanInteraction } from './interaction.js';
 import { picturesOf } from './pictures.js';
 import { basename as pictureName } from 'node:path';
 import { shotFile, storeShot } from './shots.js';
@@ -380,7 +381,7 @@ document.head.appendChild(s);
       }
 
       // What a stopped game looked like when a note was left (toolbar/game.js): pictures only the page can take.
-      const picture = /^\/__ag\/pictures\/([\w.%-]{1,200})\/(moment|strip)$/.exec(path);
+      const picture = /^\/__ag\/pictures\/([\w.%-]{1,200})\/(moment|strip|sequence)$/.exec(path);
       if (picture) {
         if (req.method === 'GET' && !remote && /^[a-zA-Z0-9_-]{1,80}$/.test(picture[1])) {
           const path = picturesOf(name,picture[1])[picture[2]];
@@ -391,7 +392,8 @@ document.head.appendChild(s);
         }
         if (req.method !== 'POST' || remote || !origin) return send(res, 403, { error: 'Only from the page being reviewed.' });
         const id = decodeURIComponent(picture[1]), note = openProject(name, { src }).get(id);
-        if (!note?.game || note.author === 'agent') return send(res, 404, { error: 'No such note.' });
+        const allowed = picture[2] === 'sequence' ? cleanInteraction(note?.reviewContext?.interaction) : note?.game;
+        if (!allowed || note.author === 'agent') return send(res, 404, { error: 'No such note.' });
         try { storeShot(name, id, picture[2], await readBody(req, 4 * 1024 * 1024)); } catch (e) { return send(res, e.status || 422, { error: e.message }); }
         return send(res, 200, { ok: true });
       }

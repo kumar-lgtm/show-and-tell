@@ -5,7 +5,18 @@ function observeDrawing(w) {
   const data = new WeakMap(), held = new WeakSet(), loops = new WeakMap(), waiting = new Map();
   const frame = w.requestAnimationFrame?.bind(w), cancel = w.cancelAnimationFrame?.bind(w);
   let active;
+  // WebGL can discard its drawing buffer after paint. The optional local
+  // recorder samples in the same render turn. Idle pages never read pixels.
+  const pending = new Set();
   function draw(el) {
+    const after = w.__SAT_DRAW__?.afterDraw;
+    if (after && !pending.has(el)) {
+      pending.add(el);
+      Promise.resolve().then(()=>{
+        pending.delete(el);
+        if (after===w.__SAT_DRAW__?.afterDraw) try { after(el); } catch {}
+      });
+    }
     if (!active) return;
     if (!active.canvas) active.canvas = el;
     else if (active.canvas !== el) active.mixed = true;

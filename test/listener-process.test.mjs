@@ -26,9 +26,9 @@ test('listener startup lock is atomic, never steals stale locks, and shutdown re
   kvSet(name,'show-and-tell-round',JSON.stringify({ts:Date.now(),noteIds:[n.id]}));
   writeFileSync(join(STORE,'fake-codex'),`#!/usr/bin/env node
 const {spawn}=require('node:child_process');
-const fs=require('node:fs');
-const child=spawn(process.execPath,['-e',"process.on('SIGTERM',()=>{});setInterval(()=>{},1000)"],{stdio:'ignore'});
-fs.writeFileSync(process.env.SHOW_AND_TELL_STORE+'/descendant.pid',String(child.pid));
+// Publish readiness from the descendant after it has installed its signal
+// handler. A PID from spawn alone can race startup on a busy machine.
+spawn(process.execPath,['-e',"process.on('SIGTERM',()=>{});require('node:fs').writeFileSync(process.env.SHOW_AND_TELL_STORE+'/descendant.pid',String(process.pid));setInterval(()=>{},1000)"],{stdio:'ignore'});
 process.on('SIGTERM',()=>process.exit(0));process.stdin.resume();setInterval(()=>{},1000);
 `,{mode:0o755});
   // A stale lock must cause both concurrent attempts to fail, never replace it.
@@ -46,7 +46,7 @@ process.on('SIGTERM',()=>process.exit(0));process.stdin.resume();setInterval(()=
       if (existsSync(workerLock)) pid=Number(readFileSync(workerLock,'utf8'));
       return Number.isInteger(pid) && pid > 1 && existsSync(join(STORE,'descendant.pid'));
     });
-    await delay(200);listener.kill('SIGTERM');
+    listener.kill('SIGTERM');
     await delay(200);assert.equal(existsSync(lock),true,'lock retained while descendant is alive');
     const duplicate=launch();const duplicateLog=collect(duplicate);await new Promise(r=>duplicate.once('close',r));
     assert.match(duplicateLog(),/worker is still running|listener is already running/);

@@ -58,6 +58,7 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
 
   function close() {
     if (!now) return false;
+    if (now.orbiting) flow.set({usePage:false,paused:now.wasPaused});
     if (now.held) holdTarget(now.held, false);
     if (!now.move && now.field) saveWriting(now.about, now.editing, null);
     now.box.remove(); outline.clear('target'); outline.clear('preview'); now = null;
@@ -80,6 +81,9 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
     else if (drawn) outline.show('target', 'box', () => [{ left: drawn.x, top: drawn.y - scrollY, width: drawn.width, height: drawn.height }]);
     else if (targetElement) outline.element('target', 'target', targetElement);
     else outline.clear('target');
+    now.box.toggleAttribute('data-surface',!!partOf(about) || targetElement?.localName === 'canvas');
+    const orbit = now.box.querySelector('.sat-orbit');
+    if (orbit) orbit.hidden = !about.three || !!window.__SAT_GAME__;
     now.what.textContent = about.label || about.element || 'This page';
     now.what.title = now.what.textContent;
     now.pick?.setAttribute('aria-label', `Choose target: ${now.what.textContent}`);
@@ -172,10 +176,18 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
     aimAt(now.steps.indexOf(el));
     now.field.focus({ preventScroll: true });
   }
+  function footprint(rung) {
+    const r = rectOf(node(rung), partOf(rung));
+    const pct = x => Math.min(100, Math.max(0,x*100)) + '%';
+    const dot = h('i');
+    Object.assign(dot.style, {left:pct(r.left/innerWidth), top:pct(r.top/innerHeight),
+      width:pct(r.width/innerWidth), height:pct(r.height/innerHeight)});
+    return h('b',{class:'sat-footprint','aria-hidden':'true'},dot);
+  }
   function list() {
     if (now.list) { unlist(); return; }
     // Reuse the choices when moving back and forth on the same draft.
-    now.layers ??= withParts(layersAt(now.pressed.slice(now.first).filter((rung) => !partOf(rung)), placeNow()), now.objects,
+    now.layers ??= withParts(layersAt(now.pressed.slice(now.pressed[now.first]?.matches?.('button,a[href],[role=button],[role=tab],[role=option]') ? 0 : now.first).filter((rung) => !partOf(rung)), placeNow()), now.objects,
       (el) => {
         // A caption can sit over a model. Only inspect obscured canvases
         // when the reviewer actually asks for the other layers.
@@ -193,7 +205,7 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
       // Pointing and the arrow keys share one place in the list: what has focus is what is outlined.
       onpointermove: (e) => { e.currentTarget.focus({ preventScroll: true }); preview(el); },
       onfocus: () => preview(el),
-    }, h('span', {}, titleOf(el)), h('small', {}, partOf(el) ? partOf(el).kind : hintOf(el))));
+    }, footprint(el), h('span', {}, titleOf(el)), h('small', {}, partOf(el) ? partOf(el).kind : hintOf(el))));
     now.list = h('div', {
       class: 'sat-layers', id: 'sat-layers', role: 'listbox', 'aria-label': 'What is under your click, front to back',
       onpointerleave: () => preview(null),
@@ -219,7 +231,8 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
     // Leave the whole object visible while previewing its other layers.
     const rect = partOf(now.about) && partPlace(now.held, partOf(now.about), true);
     const side = rect && placeBeside(rect, r, { width: innerWidth, height: innerHeight });
-    if (side) {
+    if (side && !(bar && side.left+r.width>bar.left && side.left<bar.right &&
+        side.top+r.height>bar.top-GAP && side.top<bar.bottom+GAP)) {
       now.box.style.left = side.left + 'px';
       top = side.top;
     }
@@ -231,7 +244,7 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
   function why(text) { now.why.textContent = text; now.why.hidden = !text; }
 
   async function submit() {
-    if (!now || now.busy) return;
+    if (!now || now.busy || now.orbiting) return;
     const comment = now.field.value.trim(), it = now;
     if (!comment) { it.field.focus(); return; }
     // Our film, game and picture layers read the open box: hand over first, close after.
@@ -271,7 +284,7 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
     let at = first;
     if (steps) {
       steps.unshift(...objects);
-      const chosen = choice && present(choice.rung) ? choice.rung : null;
+      const chosen = choice?.rung && present(choice.rung) ? choice.rung : null;
       if (chosen) {
         const canvas = node(chosen);
         if (!steps.includes(chosen)) steps = [...(behind.get(canvas) || []), ...ladder(canvas)];
@@ -297,8 +310,22 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
     const primary = reading ? null : h('button', { type: 'button', class: 'sat-primary', onclick: submit }, move ? 'Move note' : editing ? 'Save' : 'Add');
     const asked = about.replies?.at?.(-1), question = asked?.from === 'agent' ? asked.message : '';
     const inbox = (reading || question) && onInbox ? h('button', { type: 'button', onclick: () => { if (yields()) onInbox(about); } }, question ? 'Answer in inbox' : 'Open inbox') : null;
+    const orbit = as === 'new' && !move && h('button',{type:'button', class:'sat-orbit', hidden:true,
+      'aria-pressed':'false', onclick:()=>{
+        if (!now) return;
+        unlist();
+        if(!now.orbiting)now.wasPaused=flow.state.paused;
+        now.orbiting = !now.orbiting;
+        holdTarget(now.held, !now.orbiting);
+        flow.set({usePage:now.orbiting,paused:now.orbiting?false:now.wasPaused});
+        box.toggleAttribute('data-orbiting',now.orbiting);
+        orbit.textContent = now.orbiting ? 'Return to note' : 'Move view';
+        orbit.setAttribute('aria-pressed',String(now.orbiting));
+        if (!now.orbiting) { draw(); field.focus({preventScroll:true}); }
+      }},'Move view');
     const box = h('div', { ...POPUP, class: 'sat-note' + (flow.state.theme === 'light' ? ' ' + HOOK.light : ''), role: 'dialog', 'aria-label': reading ? 'Note' : editing ? 'Edit comment' : 'Comment', onkeydown: keys },
       h('div', { class: 'sat-about' }, pick || what, steps && h('span', { class: 'sat-steps', role: 'group', 'aria-label': 'What the note is about' }, stepButtons)),
+      orbit,
       by && h('p', { class: 'sat-why' }, by),
       about.selectedText && h('blockquote', { class: 'sat-quote' }, about.selectedText),
       reading ? h('p', { class: 'sat-said' }, about.comment || '') : field,
@@ -319,8 +346,13 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
     const size = { width: box.offsetWidth, height: box.offsetHeight }, view = { width: innerWidth, height: innerHeight };
     if (steps) now.anchor = pageRect(node(pressed[first]));
     const spot = (r && placeBeside({ left: Math.max(r.left, 0), right: r.right ?? r.left + r.width, top: r.top, bottom: r.bottom ?? r.top + r.height }, size, view)) || placeBeside({ left: place.x, right: place.x, top: place.y, bottom: place.y }, size, view) || { left: EDGE, top: EDGE };
+    const bar = root.querySelector('.sat-shell')?.getBoundingClientRect();
+    if(bar && spot.left+size.width>bar.left && spot.left<bar.right &&
+        spot.top+size.height>bar.top-GAP && spot.top<bar.bottom+GAP && bar.top-GAP-size.height>=EDGE)
+      spot.top=bar.top-GAP-size.height;
     box.style.left = spot.left + 'px'; box.style.top = spot.top + 'px';
     flow.set({ composing: true });
+    if (choice?.showLayers && pick) { list(); return true; }
     (field || box.querySelector('.' + HOOK.cancel)).focus({ preventScroll: true });
     if (field) field.setSelectionRange(field.value.length, field.value.length);
     return true;

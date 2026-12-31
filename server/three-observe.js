@@ -15,7 +15,7 @@ function observeThree(w) {
     registry.set(canvas, state);
     var box = { copy: function (v) { return { x: v.x, y: v.y, z: v.z, w: v.w }; } };
     renderer.render = function (scene, camera) {
-      if (!depth && !state.loop && w.__SAT_DRAW__) w.__SAT_DRAW__.draw(canvas);
+      if (!depth && w.__SAT_DRAW__ && (!state.loop || w.__SAT_DRAW__.afterDraw)) w.__SAT_DRAW__.draw(canvas);
       if (!depth && scene && scene.isObject3D && camera && camera.isCamera) {
         if (!pending) {
           pending = true;

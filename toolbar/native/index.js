@@ -221,11 +221,15 @@ export function createNative({ endpoint, belongs = () => true, contextFor, copy 
   const hold = createHold({ root, flow, drawing: () => picker.drawing });
   settings = createSettings({ root, bar: bar.bar, flow, hook, storage, copy, hidden: () => away().length, restore });
 
+  // Next hydrates <html> as soon as its bundles arrive. Keep the review
+  // cursor flag on our own root if the user opens the toolbar during startup.
+  const cursorHost = document.querySelector('script[src*="/_next/"],script#__NEXT_DATA__') ? root : document.documentElement;
+
   // ---- keeping it all in step ----
   function sync() {
     if (flow.state.arranging && elsewhere()) stopArrange(); // Edit text, Tweak or Talk has the page now
     const on = picking();
-    document.documentElement.toggleAttribute('data-sat-picking', on);
+    cursorHost.toggleAttribute('data-sat-picking', on);
     picker.frames(on);
     if (!on) { picker.cancel(); picker.clear(); }
   }

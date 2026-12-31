@@ -31,6 +31,7 @@
  */
 
 import { routeOf } from "./page-route.js";
+import { cleanInteraction } from './interaction.js';
 import { cleanReplay } from "./replay.js";
 import { activeProof, revision } from "./round.js";
 import { cleanReviewer } from "./reviewer.js";
@@ -716,6 +717,7 @@ async function route({ request, remote = false, env, site, token, rest, json, ap
       // And a drawn box (target.js): numbers, a selector and an asset path.
       if (body.box !== undefined) { const box = cleanBox(body.box); if (box) body.box = box; else delete body.box; }
       if (body.nth !== undefined) { const nth = cleanNth(body.nth); if (nth) body.nth = nth; else delete body.nth; }
+      if (body.reviewContext?.interaction !== undefined) body.reviewContext.interaction = cleanInteraction(body.reviewContext.interaction);
       if (body.reviewContext?.replay !== undefined) body.reviewContext.replay = cleanReplay(body.reviewContext.replay);
       for (const field of [...AGENT_FIELDS, ...VERDICT_FIELDS]) delete body[field];
       let payload = fitPayload(body);
@@ -1157,7 +1159,7 @@ async function route({ request, remote = false, env, site, token, rest, json, ap
         const surface = !three && t.surface ? cleanSurface(t.surface) : undefined;
         Object.assign(updatedPayload, {element: t.element.slice(0,256), elementPath:t.elementPath, nth:cleanNth(t.nth),
           point, three, surface, box:cleanBox(t.box), playhead:cleanPlayhead(t.playhead),
-          reviewContext:t.reviewContext && {...t.reviewContext,replay:cleanReplay(t.reviewContext.replay)}});
+          reviewContext:(t.reviewContext || prior.reviewContext?.interaction) && {...t.reviewContext,replay:cleanReplay(t.reviewContext?.replay),interaction:prior.reviewContext?.interaction}});
         sets.push('element = ?', 'element_path = ?');
         binds.push(updatedPayload.element,t.elementPath);
       }

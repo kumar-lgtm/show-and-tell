@@ -5,8 +5,8 @@
 // reads it again before it measures, and a difference leaves the note open.
 //
 // `viewTools` runs in both pages (it is sent to Chromium as source), so it has
-// to stay self-contained. It reads. The only things it moves are scroll
-// positions and, when the page offers one, its own step hook:
+// to stay self-contained. Navigation is limited to scroll, the controllers
+// below and the page's explicit view hook:
 //
 //   window.__SHOW_AND_TELL__ = { ...window.__SHOW_AND_TELL__, view: {
 //     state: () => ({ slide: 3, build: 1 }),   // small whole numbers, booleans or short ids
@@ -107,17 +107,119 @@ export function viewTools(controls) {
     }
     return out;
   }
+  // Detect a controller by its public shape. Never run a stored selector,
+  // arbitrary global, macro or key. The page's own view contract always wins.
+  function controller(win = window) {
+    const explicit = win.__SHOW_AND_TELL__?.view;
+    if (explicit !== undefined) return explicit;
+    const doc = win.document, body = doc?.body;
+    if (!body || !doc.querySelectorAll || !doc.querySelector || win.__SAT_GAME__) return;
+    const wait = ms => new Promise(resolve => setTimeout(resolve,ms));
+    const same = (fields,names) => Object.keys(fields).sort().join(',') === names;
+    const binding=win.__SAT_VIEW_CONTROLLER__;
+    if (binding!==undefined) {
+      if (typeof binding!=='string' || !/^[A-Za-z_$][a-zA-Z0-9_$]{0,47}$/.test(binding) ||
+          /^(?:constructor|prototype|__proto__|window|self|top|location|history|parent|document|frames|opener)$/i.test(binding))return;
+      const d=Object.getOwnPropertyDescriptor(win,binding)?.value;
+      const count=d?.slides?.length;
+      if (!Number.isInteger(count) || count<2 || count>200)return;
+      const index=['activeIndex','currentIndex','index'].find(k=>Number.isInteger(d[k]));
+      const go=['slideTo','goTo','go'].find(k=>typeof d[k]==='function');
+      if (!index || !go)return;
+      const state=()=>d.slides.length===count && Number.isInteger(d[index]) && d[index]>=0 && d[index]<count
+        ? {slide:d[index],count,controller:words(binding)} : undefined;
+      if(!state())return;
+      return {kind:'Linked deck',state,async restore(s,active=()=>true){
+        if(!same(s,'controller,count,slide') || s.controller!==words(binding) || s.count!==count ||
+          !Number.isInteger(s.slide)||s.slide<0||s.slide>=count||!state()||!active())return;
+        if(d[index]!==s.slide) await d[go](s.slide);
+      }};
+    }
+    const shots = doc.querySelectorAll('section.shot,section.slide,[data-slide-id]');
+    if (shots.length >= 2 && shots.length <= 200 && doc.querySelector('canvas')) {
+      // Indexed camera decks advertise a direct, instant go(index, true)
+      // and normalized look coordinates. Never search unrelated globals.
+      const candidates = ['__deck','__bt'].map(k=>Object.getOwnPropertyDescriptor(win,k)?.value)
+        .filter(d=>typeof d?.go==='function' && Number.isInteger(d.k) && d.look &&
+          ['x','y','tx','ty','at'].every(n=>Number.isFinite(d.look[n])));
+      if (candidates.length === 1) {
+        const d = candidates[0];
+        // Some decks enumerate every stop to warm the GPU before publishing
+        // ready. Never save or jump to one of those transient stops.
+        const ready=()=>d===win.__bt ? d.ready===true : d.ready!==false;
+        return { kind:'Camera deck', ready, state:()=>!ready() ? undefined : ({
+          slide:d.k, x:Math.round(d.look.tx*1000), y:Math.round(d.look.ty*1000)
+        }), async restore(s,active=()=>true) {
+          if (!same(s,'slide,x,y') || ![s.slide,s.x,s.y].every(Number.isInteger) ||
+              s.slide<0 || s.slide>shots.length+1 || Math.max(Math.abs(s.x),Math.abs(s.y))>1000) return;
+          for (let i=0;i<45 && !ready() && active();i++) await wait(50);
+          if (!active() || !ready()) return;
+          d.go(s.slide,true);
+          Object.assign(d.look,{x:s.x/1000,y:s.y/1000,tx:s.x/1000,ty:s.y/1000,at:win.performance.now()/1000});
+          await wait(65);
+        }};
+      }
+    }
+    const left = doc.querySelector('#leftPage,.page.left'), right = doc.querySelector('#rightPage,.page.right');
+    if (left && right && left.parentNode===right.parentNode && typeof win.__flip==='function') {
+      const page = () => left.style.backgroundImage.match(/(?:^|\/)(pg-\d{1,6})\./i)?.[1];
+      if (page()) return {kind:'Page spread',state:()=>({page:page()}),async restore(s,active=()=>true){
+        if (!same(s,'page') || !/^pg-\d{1,6}$/i.test(s.page)) return;
+        const seen = new Set();
+        while(active() && page() && page()!==s.page && !seen.has(page()) && seen.size<24) {
+          seen.add(page());
+          await win.__flip(0);
+        }
+      }};
+    }
+    const deck = doc.querySelectorAll('[aria-roledescription="slideshow" i]');
+    if (deck.length===1 && body.dataset?.phase && /^\d{1,3}$/.test(body.dataset?.stop||'')) {
+      const nav=doc.querySelectorAll('nav button[aria-label]');
+      const buttons=['Previous slide','Next slide'].map(label=>[...nav].filter(b=>
+        b.getAttribute('aria-label').startsWith(label) && !b.form && !b.closest(own+','+secret)));
+      if (buttons.every(group=>group.length===1 && (deck[0].contains(group[0]) ||
+          (deck[0].nextElementSibling===group[0].closest('nav') && group[0].closest('nav').getAttribute('aria-label')==='Presentation controls')))) {
+        const at=()=>Number(body.dataset.stop);
+        return {kind:'Slide controls',state:()=>({stop:at()}),async restore(s,active=()=>true){
+          if (!same(s,'stop') || !Number.isInteger(s.stop) || s.stop<0 || Math.abs(at()-s.stop)>20) return;
+          const end=Date.now()+2400;
+          while(active() && Date.now()<end && at()!==s.stop) {
+            if (body.dataset.phase!=='still') {await wait(30);continue;}
+            const was=at(), next=buttons[Number(s.stop>was)][0];
+            if (!next.isConnected || next.disabled) return;
+            next.click();
+            await wait(35);
+            if (body.dataset.phase==='still' && Math.abs(at()-s.stop)>=Math.abs(was-s.stop)) return;
+          }
+        }};
+      }
+    }
+    // Same-origin framed presentations can have a compact preview that
+    // has to open before its own controller can restore a stop.
+    const frames=doc.querySelectorAll('iframe');
+    const child=frames.length===1 ? frames[0].contentDocument : null;
+    if (child?.documentElement?.hasAttribute('data-framed') && typeof child.defaultView?.playShow==='function'
+        && child.querySelector('canvas') && child.defaultView.__bt?.look) {
+      const open=()=>!child.documentElement.hasAttribute('data-tiny');
+      return {kind:'Embedded deck',state:()=>({full:open()}),async restore(s,active=()=>true){
+        if (!same(s,'full') || s.full!==true || !active() || open()) return;
+        child.defaultView.playShow();
+        for(let i=0;i<30 && !open() && active();i++) await wait(50);
+      }};
+    }
+  }
   function step() {
-    try { return cleanStep(window.__SHOW_AND_TELL__?.view?.state?.()); } catch { return undefined; }
+    try { return cleanStep(controller()?.state?.()); } catch { return undefined; }
   }
   async function setStep(want) {
-    const hook = window.__SHOW_AND_TELL__?.view, clean = cleanStep(want);
+    const hook = controller(), clean = cleanStep(want);
     if (!clean || typeof hook?.restore !== 'function') return false;
-    let timer;
+    let timer, running=true;
     try {
-      await Promise.race([Promise.resolve(hook.restore({ ...clean })), new Promise(done => { timer = setTimeout(done, 3000); })]);
+      const restore = hook === window.__SHOW_AND_TELL__?.view ? hook.restore({ ...clean }) : hook.restore({ ...clean },()=>running);
+      await Promise.race([Promise.resolve(restore), new Promise(done => { timer = setTimeout(done, 3000); })]);
       return true;
-    } catch { return false; } finally { clearTimeout(timer); }
+    } catch { return false; } finally { running=false; clearTimeout(timer); }
   }
 
   // ---- scroll, the page's own and the panes inside it
@@ -221,7 +323,7 @@ export function viewTools(controls) {
     }
     return !hit || el.contains(hit) || hit.contains(el);
   }
-  return { read, record, position, text, words, cleanStep, setStep, scrollTo, pinned, uncovered };
+  return { read, record, position, text, words, cleanStep, controller, setStep, scrollTo, pinned, uncovered };
 }
 
 export const FIELDS = ['route', 'step', 'on', 'surface', 'slide', 'target', 'heading'];

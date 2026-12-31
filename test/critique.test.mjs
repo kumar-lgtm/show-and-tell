@@ -19,16 +19,19 @@ const servers = [];
 const cli = (...args) => execFileSync(process.execPath, ['--no-warnings', CLI, ...args], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const config = (loader) => JSON.parse(loader.match(/__SAT_CONFIG__=(\{.*?\});/)[1]);
 
+// These fixtures run synchronous subprocesses between requests. Do not
+// reuse an idle connection after the server's keep-alive timeout.
+const localFetch=(url,opts={})=>fetch(url,{...opts,headers:{...opts.headers,Connection:'close'}});
 async function serve(port, ...flags) {
   const s = spawn(process.execPath, ['--no-warnings', CLI, 'serve', '--origin', ORIGIN, '--name', NAME, '--port', String(port), ...flags], { env, stdio: 'pipe' });
   servers.push(s);
   for (let i = 0; i < 50; i++) {
-    try { if ((await fetch(`http://127.0.0.1:${port}/`)).ok) return `http://127.0.0.1:${port}`; } catch {}
+    try { if ((await localFetch(`http://127.0.0.1:${port}/`)).ok) return `http://127.0.0.1:${port}`; } catch {}
     await new Promise((r) => setTimeout(r, 100));
   }
   throw new Error('server did not start');
 }
-const agentNotes = async (base, path) => (await (await fetch(`${base}/__ag/sessions?author=agent`, {
+const agentNotes = async (base, path) => (await (await localFetch(`${base}/__ag/sessions?author=agent`, {
   method: 'POST', headers: { Origin: ORIGIN, 'Content-Type': 'application/json' }, body: JSON.stringify({ url: `${ORIGIN}${path}` }),
 })).json()).annotations.filter((a) => a.author === 'agent');
 
@@ -37,11 +40,11 @@ before(async () => { base = await serve(PORT, '--critique', '--layout-intent'); 
 after(() => { for (const s of servers) s.kill(); rmSync(STORE, { recursive: true, force: true }); });
 
 test('modes are off by default and on with --critique / --layout-intent', async () => {
-  const on = config(await (await fetch(`${base}/loader.js`)).text());
+  const on = config(await (await localFetch(`${base}/loader.js`)).text());
   assert.equal(on.critique, true);
   assert.equal(on.layoutIntent, true);
   const plain = await serve(PORT + 1);
-  const off = config(await (await fetch(`${plain}/loader.js`)).text());
+  const off = config(await (await localFetch(`${plain}/loader.js`)).text());
   assert.equal(off.critique, false);
   assert.equal(off.layoutIntent, false);
 });

@@ -7,7 +7,7 @@ import { provider } from './providers.js';
 // on exactly the same static web target. Keep replay, retries and media separate.
 function target(n) {
   if (!n.elementPath || n.note || n.replies?.length || n.reopenedFrom || n.proof ||
-    n.reviewContext?.replay || n.edit || n.copy || n.tweak || n.variation || n.voice || n.media ||
+    n.reviewContext?.replay || n.reviewContext?.interaction || n.edit || n.copy || n.tweak || n.variation || n.voice || n.media ||
     n.game || n.playhead || n.point || n.box || n.kind !== 'feedback') return;
   const rule = fastPlan(n.comment || '');
   if (!rule || rule.op !== 'equals' || !['height','width','gap','fontSize','radius','lineHeight'].includes(rule.metric)) return;

@@ -99,7 +99,16 @@ export function ladder(el, rectOf = pageRect) {
 /** Where on the ladder a press starts. Inside a small icon the icon is meant, not one of its strokes. */
 export function startOn(steps, rectOf = pageRect) {
   const i = steps.findIndex((n) => tagOf(n) === 'svg');
-  if (i < 1) return 0;
+  // Small decorative wrappers inside a control usually mean the control.
+  // Preserve the original rung so its text or icon can still be picked.
+  if (i < 1) {
+    const [inner, parent] = steps;
+    if (['span','i','strong','b','em'].includes(tagOf(inner)) &&
+        parent?.matches?.('button,a[href],[role=button],[role=tab],[role=option]') &&
+        parent.childElementCount === 1 && !inner.matches('[data-anchor],[id],[role],[contenteditable]') &&
+        parent.textContent.trim() === inner.textContent.trim()) return 1;
+    return 0;
+  }
   const r = rectOf(steps[i]);
   return Math.max(r.width, r.height) <= 96 ? i : 0;
 }

@@ -44,6 +44,9 @@ test('Inbox returns to a saved view and recovers safely when the target has chan
       app.on('exit',()=>fail(new Error(out)));
     });
   }
+  writeFileSync(join(root,'export.html'),`<div data-fig-d="2:1022" data-fig-text style="position:absolute;top:30px;left:20px;width:90px">Contact us</div>
+    <div style="position:absolute;left:10px;top:10px;width:300px;height:300px"><img alt="" style="margin-top:200px"></div>`);
+  writeFileSync(join(root,'repeat.html'),'<main><article><h2>Apricot</h2><button><span>Edit</span></button></article><article><h2>Pear</h2><button><span>Edit</span></button></article></main>');
   await launch();
   const errors=[];
   async function visit(path) {
@@ -110,6 +113,29 @@ test('Inbox returns to a saved view and recovers safely when the target has chan
     await p.locator(inbox).click();
     await row.waitFor();
     assert.equal(await row.count(),1);
+    await p.close();
+  });
+  await t.test('an empty illustration wrapper over an exported label keeps the design node',async()=>{
+    const p=await visit('export.html');
+    const item=await add(p,{click:()=>p.mouse.click(54,40)});
+    assert.match(item.element,/Contact us/);
+    assert.match(item.elementPath,/data-fig-d/);
+    await p.reload();await jump(p,item.id);await highlight(p);
+    await p.close();
+  });
+  await t.test('a copied control cannot inherit an unkeyed note when the title changes',async()=>{
+    const p=await visit('repeat.html');
+    const item=await add(p,p.locator('article span').first());
+    assert(item.reviewContext.group,'the parent control is selected');
+    assert(item.reviewContext.map?.length);
+    const pin=p.locator('[data-kit-note="'+item.id+'"]:visible').first();
+    await pin.waitFor();
+    await p.locator('article h2').first().evaluate(h=>{h.firstChild.data='Pear';});
+    await pin.waitFor({state:'hidden'});
+    await p.keyboard.press('Backquote');
+    await jump(p,item.id);
+    await annotation(p,item.id).getByRole('button',{name:'Reattach'}).waitFor();
+    assert.equal(await pin.count(),0);
     await p.close();
   });
   await t.test('a reload keeps an unfinished comment, but Cancel removes it',async()=>{

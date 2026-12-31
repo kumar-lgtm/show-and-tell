@@ -30,7 +30,7 @@ export function visibleTarget(hit, x, y) {
  */
 export const SCOPE = " >>> ";
 // Attributes people put there to find an element again.
-export const RECORD_KEYS = ['data-anchor','data-item-id','data-record-id','data-row-key','data-row-id','data-key','data-id','data-item'];
+export const RECORD_KEYS = ['data-anchor','data-item-id','data-record-id','data-row-key','data-row-id','data-key','data-id','data-item','data-fig-d','data-fig-m','data-pencil-id'];
 export const recordPath = (path) => typeof path === 'string' && RECORD_KEYS.some(k => path.includes('[' + k + '='));
 const STABLE = ["data-testid", "data-test-id", "data-test", "data-cy", "data-qa", ...RECORD_KEYS];
 // React's useId, and what is built from it: a different one on the next load.

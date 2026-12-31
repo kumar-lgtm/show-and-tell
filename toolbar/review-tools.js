@@ -16,12 +16,15 @@ import { activityHeader } from './agent-work.js';
 import { MARK, BUB } from './brand-art.js';
 import { typing, isTheirs, setCommands, keyFor, setKeys, askWhichKeys, launcherName } from './keyboard.js';
 import { parameters, variations } from './variations.js';
-import { returnToNote } from './return.js';
+import { mapPreview } from './reference.js';
+import { createRecorder, sequenceView } from './interaction.js';
+import { returnToNote,reviewSurface } from './return.js';
 import { reviewContext } from './review-context.js';
 import { keysCSS, paintKeys, stopWaiting, launcherHint } from './keys-panel.js';
 import { reopenNote, installNoteDraft } from './note-draft.js';
 
 const icons = {
+  record:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4" fill="currentColor" stroke="none"/>',
   grip: '<path d="M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01" stroke-width="3"/>',
   edit: '<path d="M4 5h16M12 5v15M8 20h8"/>',
   inbox: '<rect x="3" y="7" width="14" height="14" rx="3"/><path d="M7 3h11a3 3 0 0 1 3 3v11M7 12h6M7 16h4"/>',
@@ -530,6 +533,26 @@ ${keysCSS}
   // Bar buttons carry no native title: one styled tooltip (below) reads data-tip
   // and data-key, like the component's own "Exit Esc". The aria-label stays.
   const make = (cls, key, label) => { const b = document.createElement('button'); b.className = cls; b.dataset.review = key; b.dataset.tip = label; b.setAttribute('aria-label', label); b.innerHTML = svg(key); return b; };
+  let resumeFreeze=false;
+  const recorder = (localHandoff || connection) && createRecorder({
+    endpoint, usePage:()=>{
+      setMode('comment');
+      resumeFreeze=!!native()?.flow.state.paused;
+      native()?.flow.set({paused:false,usePage:true});
+      updateButtons();
+    },
+    comment:()=>{
+      setMode('comment');
+      if (resumeFreeze) native()?.flow.set({paused:true});
+      resumeFreeze=false;
+      updateButtons();
+    }, say:text=>showToast(document.createTextNode(text),4300)
+  });
+  function startTake(source){
+    if (!popupYields() || window.__SAT_VOICE_RECORDING__) return;
+    setMore(false);setSheet(false);open(null);
+    recorder.open(source);
+  }
   function attachDock() {
     const controls = document.querySelector('[data-sat-toolbar] .sat-controls');
     if (!controls || dock?.isConnected) return;
@@ -554,7 +577,19 @@ ${keysCSS}
     const divider = document.createElement('span'); divider.className = 'sk-divider'; divider.setAttribute('aria-hidden','true');
     const inbox = make(cls, 'inbox', 'Feedback inbox'); inbox.setAttribute('aria-pressed','false');
     inbox.onclick = e => { e.stopPropagation(); if (!inInbox() && !popupYields()) return; setMore(false); setSheet(false); open(inInbox() ? null : 'inbox'); };
-    dock.append(modes, pick, page, divider, inbox);
+    dock.append(modes, pick, page);
+    if (recorder) {
+      const record=make(cls,'record','Record interaction');
+      const caption=document.createElement('span');
+      caption.className='sk-record-label';caption.textContent='Record';caption.setAttribute('aria-hidden','true');
+      record.append(caption);
+      record.onclick=e=>{e.stopPropagation();startTake(record);};
+      dock.append(record);
+      const freeze=make(cls,'pause','Freeze motion');
+      freeze.onclick=e=>{e.stopPropagation();barTool('Pause animations')?.click();updateButtons();};
+      dock.append(freeze);
+    }
+    dock.append(divider,inbox);
     dockEnd = markChrome(document.createElement('div')); dockEnd.className = 'sk-review-controls sk-review-end';
     const moreButton = make(cls, 'more', 'More tools'); moreButton.setAttribute('aria-haspopup','menu'); moreButton.setAttribute('aria-expanded','false');
     moreButton.onclick = e => { e.stopPropagation(); if (!more && !popupYields()) return; setSheet(false); setMore(!more); };
@@ -784,6 +819,11 @@ ${keysCSS}
     b.onclick = e => { e.stopPropagation(); action(); };
     parent.append(b); return b;
   }
+  function secondaryMode(m,cur) {
+    return recorder && cur!==m.key && (m.key==='voice' || m.key==='tweak') &&
+      !!(window.__SAT_GAME__ || window.__player?.getTime || readConfig().media ||
+        document.querySelector('section.shot,[aria-roledescription="slideshow" i],#leftPage'));
+  }
   function buildMenu() {
     menu.replaceChildren();
     // The Layout palette and Settings take focus as they open (a11y.js): More
@@ -792,6 +832,10 @@ ${keysCSS}
     const on = label => barTool(label)?.dataset.active === 'true';
     const name = viewport().name;
     item(menu, name === 'desktop' ? 'viewport' : 'viewport-' + name, 'Viewport', () => { setMore(false); open('viewport'); }, { value: name[0].toUpperCase() + name.slice(1) });
+    if (recorder && !dock.querySelector('[data-review=record]')?.offsetWidth)
+      item(menu,'record','Record interaction',()=>startTake(dockEnd.querySelector('[data-review=more]')));
+    for(const m of MODES) if(modeAvailable(m) && secondaryMode(m,currentMode()) && !dock.querySelector('.sk-mode-pick')?.offsetWidth)
+      item(menu,m.key,m.name,()=>{setMore(false);setMode(m.key);},{key:keyFor(m.key)});
     // On is a state (shown everywhere); the letter is a key hint (hidden on touch).
     if (barTool('Layout mode')) item(menu, 'layout', 'Layout moves', proxy('Layout mode'), on('Layout mode') ? { value: 'On' } : { key: keyFor('layout') });
     if (native()) item(menu, 'page', 'Use the page', () => { setMore(false); togglePage(); }, native().usingPage ? { value: 'On' } : {});
@@ -829,6 +873,14 @@ ${keysCSS}
       open('variations');
     });
     item(menu, 'keyboard', 'Keyboard', openKeys, { key: keyFor('help') });
+    if(recorder){
+      const info=reviewSurface(), row=document.createElement('div');
+      row.setAttribute('role','presentation');
+      row.style.cssText='font-size:12px;padding:8px 10px;line-height:1.45;opacity:.87';
+      const title=document.createElement('strong');
+      title.textContent=info.name;
+      row.append(title,document.createElement('br'),info.hint);menu.append(row);
+    }
     if (barTool('Settings')) item(menu, 'settings', 'Settings', proxy('Settings', 'settings'));
   }
   function buildSheet() {
@@ -946,6 +998,8 @@ ${keysCSS}
     [data-sat-toolbar] .sat-controls>[class*="divider"]{display:none!important}
     [data-sat-toolbar] .sat-controls>:last-child{order:50}
     [data-sat-toolbar] .sat-controls>.sat-tool:not(:last-child){display:none!important}
+    .sk-record-label{display:none}
+    @media(min-width:930px){[data-sat-toolbar] .sk-review-controls [data-review=record]{width:auto;gap:5px;padding:0 8px}.sk-record-label{display:inline;font:600 12px/1 ${FONT}}}
     .sk-modes{display:flex;align-items:center;gap:1px}
     .sk-divider{flex:none;width:1px;height:16px;margin:0 4px;background:rgba(128,128,128,.36)}
     .sk-review-controls button{display:flex!important;align-items:center;justify-content:center;gap:4px;position:relative;white-space:nowrap}
@@ -977,6 +1031,8 @@ ${keysCSS}
     [data-sat-theme=light] .sk-review-controls [data-review=inbox][data-progress]:not(:has(.sk-badge)):not([data-agent=working])::after{background:#1D1A2F;color:#FFF4E0}
     @keyframes sk-turn{to{transform:rotate(360deg)}}
     .sk-review-controls .sk-mode-pick{display:none!important}
+    @media(max-width:640px){[data-sat-toolbar] .sk-review-controls button[data-review=record],[data-sat-toolbar] .sk-review-controls button[data-review=pause]{display:none!important}}
+    @media(min-width:680px){[data-sat-toolbar] [data-motion] .sk-modes [data-mode=comment] .sk-label{display:inline;font:600 12px/1 ${FONT}}[data-sat-toolbar] [data-motion] .sk-modes button[data-mode=comment]{width:auto;padding-inline:7px}}
     .sk-review-controls .sk-badge{position:absolute;top:-3px;right:-3px;min-width:16px;height:16px;padding:0 4px;box-sizing:border-box;border-radius:8px;background:#FF5436;color:#1D1A2F;font:700 12px/16px ${FONT};text-align:center;pointer-events:none}
     [data-sat-root] textarea:focus-visible,[data-sat-toolbar] button:focus-visible{outline:2px solid #FFC72C!important;outline-offset:1px}
     /* A component tooltip one of our layers covers stays hidden (N1, below). */
@@ -1041,8 +1097,20 @@ ${keysCSS}
     if (!dock) return;
     const q = sel => dock.querySelector(sel) || dockEnd?.querySelector(sel);
     const cur = currentMode();
-    for (const m of MODES) { const b = q(`[data-mode=${m.key}]`); if (!b) continue; b.hidden = !modeAvailable(m); b.setAttribute('aria-pressed', String(cur === m.key && !(m.key === 'comment' && (native()?.usingPage || native()?.arranging)))); }
+    for (const m of MODES) { const b = q(`[data-mode=${m.key}]`); if (!b) continue; b.hidden = !modeAvailable(m) || secondaryMode(m,cur); b.setAttribute('aria-pressed', String(cur === m.key && !(m.key === 'comment' && (native()?.usingPage || native()?.arranging)))); }
     const now = MODES.find(m => m.key === cur);
+    const moving=!!(window.__SAT_GAME__ || window.__player || readConfig().media || document.querySelector('video,canvas,iframe,[data-review-motion],svg animate,#leftPage'));
+    dock.toggleAttribute('data-motion',moving);
+    const record=q('[data-review=record]');
+    if(record)record.hidden=!moving;
+    const freeze=q('[data-review=pause]');
+    if(freeze){
+      freeze.hidden=!!window.__SAT_GAME__ || !moving;
+      const held=barTool('Pause animations')?.dataset.active==='true';
+      freeze.dataset.tip=held?'Resume motion':'Freeze motion';
+      freeze.setAttribute('aria-label',freeze.dataset.tip);
+      freeze.setAttribute('aria-pressed',String(held));
+    }
     const paging = !!native()?.usingPage, page = q('[data-review=page]');
     // The mode hint must never cover the next comment or its Add button.
     if (!paging && toast.firstChild === pageHint) toast.hidden = true;
@@ -1542,6 +1610,23 @@ ${keysCSS}
     const t = a.playhead?.time;
     const label = [a.three || a.surface ? a.element : '', Number.isFinite(t) ? Math.floor(t/60) + 'm ' + (t%60).toFixed(2) + 's' : ''].filter(Boolean).join(' · ');
     if (label) { const detail=document.createElement('div'); detail.className='hint'; detail.textContent=label; row.append(detail); }
+    if(localHandoff || connection){
+      const clip=sequenceView(a,endpoint);
+      if(clip)row.append(clip);
+      const info=a.reviewContext, saved=info?.returnPoint?.step || info?.view?.step;
+      const where=Number.isInteger(saved?.slide)?'Slide '+(saved.slide+1):
+        Number.isInteger(saved?.stop)?'Stop '+saved.stop:
+        /^pg-\d+$/.test(saved?.page)?'Page '+Number(saved.page.slice(3)):
+        a.game&&!a.game.restores?'Reference frame':a.point?.of==='canvas'&&!a.three&&!a.surface?'Canvas position':'';
+      const map=mapPreview(a);
+      if(where || map){
+        const jumpTo=button(where || 'Saved view',()=>locate(a),'ghost');
+        if(map)jumpTo.prepend(map);
+        jumpTo.title='Jump to location';
+        jumpTo.style.cssText='display:inline-flex;align-items:center;gap:7px;font-size:12px;padding:3px 7px;min-height:26px;margin-top:5px';
+        row.append(jumpTo);
+      }
+    }
     if (lost?.id === a.id) {
       const help = document.createElement('div'); help.className='hint'; help.setAttribute('role','status');
       help.textContent = lost.issue;
@@ -1802,6 +1887,7 @@ ${keysCSS}
         else await new Promise(r=>setTimeout(r,200));
       }
       if (!submitted.length) throw new Error('No open notes remain. Reopen the inbox to check the latest changes.');
+      if(recorder)await recorder.flush(submitted);
       const receipt = await handoff.send({
         ...(preferences ? {preferences} : {}),
         page: pageKey(), open: submitted.length, pages: new Set(submitted.map(a=>pathOf(a.page))).size,
@@ -1936,6 +2022,7 @@ ${keysCSS}
       open(null);
       window.__SAT_NATIVE__?.highlight(a,found.el);
       if (found.hint) showToast(document.createTextNode(found.hint));
+      else if(found.confirmed)showToast(document.createTextNode('Target confirmed · '+(a.three || a.surface ? a.element : 'Saved view')),1800);
     } else if (found.issue) {
       lost={id:a.id,issue:found.issue};
       if (!mode) open('inbox'); else render();

@@ -34,6 +34,7 @@ import { installToolbarKeys } from "./a11y.js";
 import { startKeyboard } from "./keyboard.js";
 import { installPlayhead, pointedPlayhead, belongsToMoment } from "./playhead.js";
 import { installPoint, takePoint } from "./point.js";
+import { attachInteraction } from "./interaction.js";
 import { installGame, gameNote, belongsToStop } from "./game.js";
 
 const CONFIG = readConfig();
@@ -121,6 +122,7 @@ function mountNative() {
       note.viewport ||= viewport();
       if (captureContext) note.reviewContext ||= captureContext(note);
       Object.assign(note, takePoint(selection));
+      if (!selection.moving && captureContext) attachInteraction(note);
       if (!selection.moving) gameNote(note);
       const at = note.playhead ? null : pointedPlayhead(note);
       if (at) note.playhead = at;

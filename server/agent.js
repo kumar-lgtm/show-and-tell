@@ -16,6 +16,7 @@ import { kvGet, kvSet } from './kv-store.js';
 import { SCHEMA, d1, pragmas } from './store.js';
 import { cleanReviewer, cleanRoundValue } from './reviewer.js';
 import { noteHints } from './target.js';
+import { interactionLabel } from './interaction.js';
 import { picturesOf } from './pictures.js';
 import { captureShot, noteSelectors, readShotFile, storeShot, SHOT_KINDS } from './shots.js';
 
@@ -182,6 +183,8 @@ export function openProject(rawName, { src = process.cwd(), create = false } = {
     const lines = [`[${a.id}] ${a.kind}${vp}${who}${state}`, `  ${headline}`];
     for (const [k, v] of [...detail, ...(isOpen(a) ? pointers(a).rows : [])]) lines.push(`  ${k}: ${String(v).replace(/\n/g, '\n    ')}`);
     const seen = picturesOf(name, a.id);
+    const interaction = interactionLabel(a.reviewContext?.interaction);
+    if (interaction) lines.push('  ' + interaction + ' · ' + (seen.sequence || 'frames unavailable'));
     if (seen.moment) lines.push(`  picture: ${seen.moment}`);
     if (seen.strip) lines.push(`  strip: ${seen.strip}`);
     for (const k of SHOT_KINDS) {

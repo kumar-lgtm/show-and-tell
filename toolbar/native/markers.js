@@ -8,6 +8,7 @@
  */
 import { h } from './dom.js';
 import { noteHints, pickTarget } from '../../server/target.js';
+import { groupMatches } from '../reference.js';
 import { MARKER, TOUCH, noteElement, onScreen, recordVisible } from '../ui.js';
 import { hasThree, threeFrame } from '../three.js';
 import { partOf, surfaceFrame, partPlace } from '../surface.js';
@@ -59,7 +60,7 @@ export function createMarkers({ root, flow, outline, belongs, isMine, nameOf, on
   function look(m) {
     const { note, el } = m, target = note.isFixed ? pickTarget([note.elementPath, note.selector], noteHints(note)) : noteElement(note);
     if (partOf(note) && m.canvas) outline.object('marker', m.canvas, partOf(note));
-    else if (target && !note.isMultiSelect) outline.element('marker', 'target', target);
+    else if (target && !note.isMultiSelect && groupMatches(note,target)) outline.element('marker', 'target', target);
     peek.replaceChildren(h('b', {}, [nameOf(note), SAY[stateOf(note)]].filter(Boolean).join(' · ')), h('span', {}, note.comment || ''));
     peek.hidden = false;
     const r = el.getBoundingClientRect(), w = peek.offsetWidth, height = peek.offsetHeight;
@@ -172,8 +173,8 @@ export function createMarkers({ root, flow, outline, belongs, isMine, nameOf, on
       }
       if (!note.isFixed) continue;
       const target = note.isMultiSelect ? null : pickTarget([note.elementPath, note.selector], noteHints(note));
-      if (recordPath(note.elementPath)) {
-        el.hidden = !recordVisible(target);
+      if (note.reviewContext?.group || recordPath(note.elementPath)) {
+        el.hidden = !recordVisible(target) || !groupMatches(note,target);
         if (el.hidden) continue;
       }
       const spot = pinnedSpot(pinnedAt(note, target), taken, view, room);

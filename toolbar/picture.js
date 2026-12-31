@@ -143,6 +143,13 @@ export function pictureUnder(hit, x, y) {
   for (const n of root.elementsFromPoint?.(x, y) || []) {
     if (n === hit || n.closest(OURS) || n.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) === false) continue;
     if (n.matches('canvas,img,video')) return n;
+    // Exporters often place an empty part of a large illustration wrapper
+    // over a small text label. Keep interactive or painted overlays intact.
+    if (!n.contains(hit) && !n.closest('[data-private],[data-show-and-tell-private]') &&
+        n.matches(CONTROL+', [data-fig-text], [data-pencil-id]') &&
+        !hit.matches('[tabindex],[aria-label],[onclick],[role]') &&
+        !hit.querySelector(CONTROL) && !hit.textContent.trim() &&
+        ['absolute','fixed'].includes(getComputedStyle(hit).position)) return n;
     // What a component draws inside itself can't be seen from here.
     if (!clear(n) || (n.shadowRoot && n.shadowRoot !== root)) return hit;
   }

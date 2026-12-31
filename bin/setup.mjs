@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { join, resolve } from 'node:path';
 import { parseArgs, DEFAULT_PORT, portArg, assertSlug } from './lib.mjs';
 import { readPlainFile } from '../server/plain-file.js';
-import { planSetup, setupGate, previewPolicy } from '../server/setup.js';
+import { planSetup, setupGate, previewPolicy, controllerBinding } from '../server/setup.js';
 import { reviewIdentity, identityNote } from '../server/review-identity.js';
 import { previousLaunch, rememberLaunch, previewOrigin } from '../server/launch.js';
 import { freePort, portFree } from '../server/start.js';
@@ -13,7 +13,7 @@ import { acquireReviewServer, toolbarConfig } from '../server/dev-server.js';
 import { createPages } from '../server/pages.js';
 import { listServers } from '../server/registry.js';
 
-const usage = `usage: show-and-tell setup [project or HTML file] [--name project] [--port review-port] [--origin http://localhost:5173] [--check] [--entry relative.html] [--story id] [--game | --no-game] [--fresh] [--view adapter.js] [--preview-policy]
+const usage = `usage: show-and-tell setup [project or HTML file] [--name project] [--port review-port] [--origin http://localhost:5173] [--check] [--entry relative.html] [--story id] [--game | --no-game] [--fresh] [--view adapter.js | --view-controller name] [--preview-policy]
   Serves static HTML or starts the project's installed Vite with a dev-only loader.
   Use only with trusted projects. --origin uses start with a running server.
   --check reports the plan without importing project code or starting a server.`;
@@ -28,8 +28,8 @@ async function main() {
   if (args.help || args._.includes('-h')) return console.log(usage);
   if (
     args._.length > 1 ||
-    Object.keys(args).some((k) => !['_', 'name', 'port', 'origin', 'check', 'entry', 'story', 'game', 'no-game', 'fresh', 'view', 'preview-policy'].includes(k)) ||
-    (args.game && args['no-game']) || ['name', 'port', 'origin', 'entry', 'story', 'view'].some((k) => args[k] === true)
+    Object.keys(args).some((k) => !['_', 'name', 'port', 'origin', 'check', 'entry', 'story', 'game', 'no-game', 'fresh', 'view', 'view-controller', 'preview-policy'].includes(k)) ||
+    (args.game && args['no-game']) || ['name', 'port', 'origin', 'entry', 'story', 'view', 'view-controller'].some((k) => args[k] === true)
   )
     throw new Error(usage);
   // Remember the same project after changing into its working directory.
@@ -47,6 +47,11 @@ async function main() {
   if (args.view && (mode === 'server' || !/\.js$/i.test(args.view))) throw new Error('Use --view with a trusted local .js file and a static or Vite preview.');
   if (args['preview-policy'] && mode !== 'static') throw new Error('--preview-policy is only for local static exports.');
   // Explicit, local browser code only. Never discover or remember a script.
+  if (args['view-controller'] && (args.view || mode==='server' || game))
+    throw new Error('Use --view-controller alone in a static or Vite presentation.');
+  const controller = args.view || mode==='server' || game ? undefined :
+    args['view-controller'] || (args.entry || args.story ? undefined : saved.controller);
+  const binding=controllerBinding(controller);
   const view = args.view ? readPlainFile(args.view, {max:65536}).toString('utf8') : '';
   if (/<\/script/i.test(view)) throw new Error('A view adapter must not include script tags.');
   const name = assertSlug(args.name ?? reviewIdentity(root, { check: !!args.check || ['choose','build'].includes(mode) }));
@@ -57,6 +62,13 @@ async function main() {
   if (!args.name && identityNote(name, root)) console.log("  " + identityNote(name, root));
   const signals = [kind, framework, ...libraries, canvas && 'canvas', game && 'game controls'].filter(Boolean);
   if (signals.length) console.log('  Detected    ' + signals.join(', '));
+  if (binding) console.log('  Slides      Checking '+controller+' in the preview. Open More to see whether the controller is available.');
+  else if (game) console.log('  Target      Saved game frame. A game state hook also allows return to a stop.');
+  else if (kind==='HyperFrames') console.log('  Target      Timeline and clips when the player is present, otherwise video frames or elements.');
+  else if (storybook) console.log('  Target      Notes follow the selected story.');
+  else if (canvas || libraries.includes('three') || libraries.includes('@react-three/fiber'))
+    console.log('  Target      Detect 3D objects, slide controls and camera at runtime. Otherwise save a canvas point. For a custom deck try --view-controller deck.');
+  else if(mode==='static' || mode==='vite') console.log('  Target      Elements, controls and media. Check More in the preview for detected views.');
   if (mode === 'choose' || mode === 'build') {
     console.log(mode === 'build' ? '  Run the project build first, then use setup on the output HTML file or --origin on its preview.'
       : '  Select one with --entry. Your choice is remembered.\n' + plan.choices.map(p => '    --entry ' + JSON.stringify(p)).join('\n'));
@@ -91,7 +103,8 @@ async function main() {
     throw new Error(`A review named "${name}" is running on port ${existing.port}. Reuse it or pass a different --name.`);
   const port = args.port ? requested : await freePort(requested);
   const controls = game || options.game === false ? game : undefined;
-  const gate = setupGate({ port, name, game: controls }) + (view ? '\n;(()=>{\n' + view + '\n})();' : '');
+  const adapter = binding + (view ? '\n;(()=>{\n' + view + '\n})();' : '');
+  const gate = setupGate({port,name,game:controls}) + adapter;
   let url, previewRoot,
     provided = false;
   if (mode === 'vite') {
@@ -109,7 +122,7 @@ async function main() {
         if (config.server.https || config.server.middlewareMode) throw new Error('Use --origin for this Vite configuration.');
       },
       transformIndexHtml() {
-        if (!provided || view) return [{ tag: 'script', children: provided ? view : gate, injectTo: 'head-prepend' }];
+        if (!provided || adapter) return [{ tag: 'script', children: provided ? adapter : gate, injectTo: 'head-prepend' }];
       },
     };
     app = await vite.createServer({
@@ -144,7 +157,7 @@ async function main() {
   const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(15000) });
   if (!response.ok || !(await response.text()).includes('__SAT_THREE__'))
     throw new Error('No early observer at ' + url + '. Check the app’s HTML entry or use --origin.');
-  rememberLaunch(target, { entry: options.entry, story: options.story, game: options.game });
+  rememberLaunch(target, { entry: options.entry, story: options.story, game: options.game, controller });
   console.log('  Review at   ' + url);
   console.log('  Shortcuts   C to comment, E to edit text, backquote (`) to toggle the toolbar');
   console.log(

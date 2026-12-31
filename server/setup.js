@@ -25,7 +25,7 @@ export function planSetup(path, origin, { entry: requested, story, game } = {}) 
   const pkg = has('package.json') ? JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) : {};
   const deps = { ...pkg.devDependencies, ...pkg.dependencies };
   const framework = ['next','astro','@sveltejs/kit','nuxt','react-scripts','vite'].find(k => deps[k]);
-  const libraries = ['three','@react-three/fiber','gsap','lenis','pixi.js','phaser','@babylonjs/core'].filter(k => deps[k]);
+  const libraries = ['three','@react-three/fiber','gsap','lenis','pixi.js','phaser','@babylonjs/core','react','vue','svelte','swiper','reveal.js','@remotion/player','motion','framer-motion','konva','fabric','mapbox-gl','maplibre-gl'].filter(k => deps[k]);
   const film = has('hyperframes.json');
   const ghost = has('default.hbs') && (has('index.hbs') || !!pkg.engines?.ghost);
   const builtStory = has('storybook-static/iframe.html') && has('storybook-static/index.json');
@@ -71,6 +71,16 @@ export function planSetup(path, origin, { entry: requested, story, game } = {}) 
   return { root, entry, framework, mode, libraries, canvas: /<canvas[\s>]/i.test(html), kind,
     selected, choices, policy: /<meta[^>]+http-equiv=["']Content-Security-Policy["']/i.test(html), storyId, game: isGame, exported, storybook };
 }
+// Generate a binding only for an explicitly named controller in a trusted
+// local preview. No project file, dynamic function body or saved JS.
+export function controllerBinding(name) {
+  if (name===undefined) return '';
+  if (typeof name!=='string' || !/^[A-Za-z_$][a-zA-Z0-9_$]{0,47}$/.test(name) ||
+      /^(?:constructor|prototype|__proto__|window|self|top|location|history|parent|document|frames|opener)$/i.test(name))
+    throw new Error('Specify one slide controller name, for example --view-controller deck.');
+  return 'window.__SAT_VIEW_CONTROLLER__='+JSON.stringify(name)+';';
+}
+
 // Parent owns the toolbar. Same-origin subframes still need early observers.
 export function setupGate(options) {
   return (

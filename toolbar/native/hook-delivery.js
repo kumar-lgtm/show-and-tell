@@ -105,7 +105,7 @@ export function createHookDelivery({ webhookUrl, say = () => {}, request = (...a
 
   function tell(event, notes) {
     if (source === 'project' && project.error) { failed(`The project’s address is not used. ${project.error}`); return Promise.resolve(false); }
-    return post(() => ({ event, url: location.href, at: Date.now(), notes: [notes].flat() }), 'Last note');
+    return post(() => ({ event, url: location.href, at: Date.now(), notes: [notes].flat().map(({reviewContext,...note})=>note) }), 'Last note');
   }
   const test = () => post(dummyDelivery, 'Test');
 

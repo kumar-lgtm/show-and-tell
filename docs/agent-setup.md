@@ -106,6 +106,14 @@ loader at serve time and need no cleanup in the project files.
 - `--game` enables game controls and `--no-game` overrides automatic detection.
   Setup remembers entry, story and game choices locally. `--fresh` ignores
   those choices. `--check` reports the plan without starting or saving it.
+- Most projects need no extra setup. Open **More** to see which view the
+  running page exposes. For a custom indexed deck, `setup . --view-controller deck`
+  links its existing `window.deck` for a static or Vite preview. The launcher
+  remembers only the name. Use `--fresh` to start over. The preview checks
+  for 2–200 slides, a zero-based `activeIndex`, `currentIndex` or `index`,
+  and a `slideTo`, `goTo` or `go` method accepting one index. Jump checks
+  the saved slide count and confirms the new index before marking a target.
+  A missing or incompatible controller leaves the comment in the Inbox.
 - For a static or Vite preview, `--view ./review-view.js` runs a trusted script
   in the page. See the [view hook](interactive-review.md#reopening-the-right-view).
   For a trusted static export that blocks the toolbar, `--preview-policy` can

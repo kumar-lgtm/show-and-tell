@@ -29,13 +29,14 @@ import { keySettings, launcherName } from './keyboard.js';
 
 const EVERY_MS = 160, KEEP = 20, STRIP = 8, WIDE = 360;
 const OURS = '[data-feedback-toolbar],[data-sat-root],[data-sat-toolbar],[data-annotation-marker],[data-annotation-popup],#sat-root';
+import { recordingInteraction,gameFrame } from './interaction.js';
 const hook = () => window.__SHOW_AND_TELL__?.game;
 let hold = null, tools = null, told = false, ring = [], lastAt = 0, stopped = null, outline = null, hover = null;
 const waiting = new Map(); // a note's own id → the pictures that go with it
 
 const canvases = () => [...document.querySelectorAll('canvas')].filter((c) => { const r = c.getBoundingClientRect(); return c.width > 1 && r.width > 40 && r.height > 40 && !c.closest(OURS) && getComputedStyle(c).visibility !== 'hidden'; });
 const biggest = () => canvases().map((c) => ({ c, r: c.getBoundingClientRect() })).sort((a, b) => b.r.width * b.r.height - a.r.width * a.r.height)[0];
-const isOpen = () => !!document.querySelector('[data-sat-toolbar] .sat-shell.expanded, [data-annotation-popup]') || window.__SAT_CHECK__?.showing?.();
+const isOpen = () => !recordingInteraction() && !!document.querySelector('[data-sat-toolbar] .sat-shell.expanded, [data-annotation-popup]') || window.__SAT_CHECK__?.showing?.();
 
 /** Every canvas as it stands, laid out as on the page. In the same task as the draw: a WebGL picture is gone after it is shown. */
 function draw(width) {
@@ -56,6 +57,7 @@ function blank(canvas) {
 }
 
 function record() {
+  if(recordingInteraction()) gameFrame(document.querySelectorAll('canvas'));
   const t = hold.native.now(); if (t - lastAt < EVERY_MS) return;
   lastAt = t; const picture = draw(WIDE); if (picture) { ring.push({ at: hold.played(), picture }); if (ring.length > KEEP) ring.shift(); }
 }

@@ -362,12 +362,15 @@ export async function snapshot({ note, src, origin, signal, before, plan, redire
   finally { clearTimeout(timer); signal.removeEventListener('abort', close); await close(); }
 }
 
+import { interactionLabel } from './interaction.js';
+
 export function contextText(note, before) {
   const frame = before.frames?.[0];
   // Its view is hashes, for the browser to compare and nobody to read.
-  const { replay, view, ...context } = note.reviewContext || {};
+  const { replay, view, map, group, interaction, ...context } = note.reviewContext || {};
   const steps = cleanReplay(replay)?.steps;
   return [
+    interactionLabel(interaction),
     steps?.length && 'Reviewer path: ' + steps.map(stepLabel).join(' → '),
     replayIssue(frame?.replay),
     (before.frames || []).map(f => f?.recorded && viewIssue(f.view?.why, note, 'Clean Chromium opened another view, so its measurements are not of the target. ')).find(Boolean),

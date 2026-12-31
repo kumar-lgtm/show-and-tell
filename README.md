@@ -15,10 +15,14 @@ https://github.com/user-attachments/assets/0d701b98-2316-4212-ab39-d03d41027506
 
 [Watch on the web](https://www.braveenkumar.com/?project=show-and-tell#sandbox) · The demo uses the CLI and a local script to apply the changes between shots.
 
-**New in 0.6.1** · If your local static preview restarts on a different port,
-choose [**Jump to location**](docs/interactive-review.md#reopening-the-right-view)
-beside a note in the Inbox. You can jump from any page in the same project.
-Existing notes work without migration.
+**New in 0.7.0** · Review an interaction, a slide or a 3D object. Hold a
+target on a touchscreen to see its layers. Use **Move view** to look around
+while keeping a 3D comment open. [Record](docs/interactive-review.md#record-an-interaction)
+lets you trim up to ten seconds of movement into a local sequence of frames.
+
+[Jump to location](docs/interactive-review.md#reopening-the-right-view) can
+restore supported slide, camera and page controls automatically. It still
+works when a static preview restarts on a new port.
 
 **Review controls** · [Start a review](docs/agent-setup.md#4-put-the-toolbar-on-the-project)
 and keep separate copies of the same project in their own inboxes.

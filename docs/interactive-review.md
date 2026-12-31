@@ -62,6 +62,39 @@ that control. Use an empty attribute only if the entire control needs its keys.
 A host can set `keys: { launcher: false, alias: false }` before the toolbar loads.
 A saved reviewer preference takes precedence.
 
+## Choose a layer
+
+Tap to comment or hold for about half a second and release to compare layers.
+The selected row and its outline preview what the note will follow. In a 3D
+note, **Move view** lets the page handle the pointer while you look around.
+**Return to note** keeps the original object and the draft. **Freeze motion**
+holds supported animations and canvases separately. Resume motion to inspect
+a moving scene. On presentations and timelines, **More** also has Talk and
+Tweak. The compact toolbar keeps these modes in its mode picker.
+
+## Record an interaction
+
+In a local session choose **Record** (on a phone or plain page use **More → Record interaction**).
+Choose **Start preview** for a layout diagram and pointer movement. It leaves
+out text and images. **Record canvas** includes canvas pixels, which may
+contain content behind overlays. **Capture tab**, where offered, opens the
+browser picker. Select only the tab being reviewed. Treat all tab pixels as
+sensitive, including anything visible while typing. Avoid recording private
+material. These options do not request a microphone or save typed keys.
+
+Use the project, press **Stop** or wait ten seconds. Scrub, use **Set start**
+and **Set end**, then **Attach to note** and select the target. Discard
+unwanted frames before adding the note. The Inbox shows the selected interval
+and a scrubber. Up to 12 sampled frames are saved as one JPEG sheet. This
+is an illustration of the interaction. Jump never plays the actions back.
+
+The tab can temporarily hold the sheet while the comment saves. Stay on the
+same preview until saving finishes. The local feedback command prints the
+interval and file path. Sending to an agent includes the sheet. Shared
+review links and configured webhooks omit this recording. A reload before
+the comment is saved, a new port, restricted storage or closing the tab can
+lose a pending attachment. Check the saved frames in the Inbox.
+
 ## Reopening the right view
 
 In the local Inbox, choose **Jump to location** beside a note. If a local
@@ -73,9 +106,17 @@ the Inbox stays open. You can restore the file and try again.
 Show and tell checks
 the saved scroll position, target and any recorded time. It can reopen
 a matching tab panel or disclosure, and use Reveal or a single non-looping
-Swiper to return to a slide. A CSS animation can be held briefly. For
-a custom camera, book or deck, provide the view hook below. Pass the hook
-as a trusted local script with `setup --view ./review-view.js` for one preview.
+Swiper to return to a slide. A CSS animation can be held briefly. It can
+also recognize indexed camera decks with a compatible look controller,
+numbered two-page spreads with a flip control, and presentations that
+expose a stop number and previous/next buttons. Same-origin embeds can
+offer their own controls. The toolbar checks the resulting view before
+highlighting the target. The small Inbox diagram marks its original place
+without keeping a screenshot. An ambiguous repeated control needs confirmation.
+
+For other decks, try [linking a controller](agent-setup.md#4-put-the-toolbar-on-the-project).
+The explicit view hook below takes precedence. Pass a trusted local script
+with `setup --view ./review-view.js` for one preview.
 Three.js object picking works independently of this hook.
 
 If Show and tell cannot confirm a frame or find the object, the note stays

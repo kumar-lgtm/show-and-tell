@@ -90,7 +90,7 @@ export function createPicker({ active, yields, onElement, onWords, onBox, onDraw
     if (!yields()) { refused = true; press = null; return; }
     const at = pagePoint(e), touch = e.pointerType === 'touch', el = hit(under(e));
     const choice = touch || !kept(e) || cycle.el !== el ? null : { rung: cycle.list[cycle.at], list: cycle.list, objects: cycle.objects, behind: cycle.behind };
-    press = { choice, id: e.pointerId, x: at.x, y: at.y, el, spot: spotAt(el, e.clientX, e.clientY), touch, words: !touch && !e.shiftKey && onLetter(e), moved: false, doc: e.view?.document || document };
+    press = { choice, started: performance.now(), id: e.pointerId, x: at.x, y: at.y, el, spot: spotAt(el, e.clientX, e.clientY), touch, words: !touch && !e.shiftKey && onLetter(e), moved: false, doc: e.view?.document || document };
     press.spot.objects = choice ? choice.objects : partsAt(el, press.spot.points.get(el) || (hasParts(el) && pointIn(el,e.clientX,e.clientY)));
     holdTarget(el, true, 'pointer');
     leave();
@@ -123,6 +123,7 @@ export function createPicker({ active, yields, onElement, onWords, onBox, onDraw
     press = null; dragging(false); onDraw(null); e.stopPropagation();
     trailing = performance.now() + 400; // the click that follows this press is part of it
     if (!p.moved) {
+      if (p.touch && performance.now() - p.started >= 420) p.choice = { showLayers: true };
       try { if (p.el) onElement(p.el, p.spot.objects.length ? { x: p.x, y: p.y } : at, p.spot, p.choice); }
       finally { holdTarget(p.el, false, 'pointer'); }
       return;
@@ -156,8 +157,9 @@ export function createPicker({ active, yields, onElement, onWords, onBox, onDraw
   const still = (e) => { if (active() && !inChrome(e) && !press?.words) e.preventDefault(); };
   const gone = (e) => { if (!e.relatedTarget) leave(); };
 
+  function preventTouchMenu(e) { if (press?.touch && !press.moved && active()) e.preventDefault(); }
   function listen(doc) {
-    const on = [['pointerdown', down], ['pointermove', move], ['pointerup', up], ['pointercancel', cancel], ['click', click], ['dragstart', still], ['selectstart', still], ['mouseout', gone], ...REST.map((t) => [t, rest])];
+    const on = [['pointerdown', down], ['pointermove', move], ['pointerup', up], ['pointercancel', cancel], ['contextmenu', preventTouchMenu], ['click', click], ['dragstart', still], ['selectstart', still], ['mouseout', gone], ...REST.map((t) => [t, rest])];
     for (const [t, fn] of on) doc.addEventListener(t, fn, { capture: true, passive: t.startsWith('touch') });
     return () => { for (const [t, fn] of on) doc.removeEventListener(t, fn, true); };
   }

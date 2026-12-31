@@ -1,6 +1,7 @@
 // A jump is a request to find this target again. Never run a selector, key
 // sequence or navigation supplied by a note. Only use the page's own view
 // contract and independently recognized, unambiguous presentation controls.
+import { groupMatches } from './reference.js';
 import { cleanView, viewTools } from '../server/view.js';
 import { cleanReplay, replayControls } from '../server/replay.js';
 import { cleanBox, noteHints, pickTarget } from '../server/target.js';
@@ -58,8 +59,20 @@ function slideTitle(el) {
   const text = labels?.length === 1 && !labels[0].closest('[data-private],[data-show-and-tell-private]') && labels[0].textContent.trim();
   return text ? tools.words(text) : undefined;
 }
+export function reviewSurface(){
+  if (window.__SAT_GAME__) return {name:'Game',hint:typeof window.__SHOW_AND_TELL__?.game?.restore==='function'?'Game state and saved frame':'Saved frame only. Close to play.'};
+  if (window.__player?.getTime) return {name:'Timeline',hint:'Save the current time and clip.'};
+  try{
+    const c=tools.controller();
+    if (c?.restore && tools.cleanStep(c.state?.())) return {name:c===window.__SHOW_AND_TELL__?.view?'Project view':c.kind,hint:'Jump can reopen a saved view.'};
+  }catch{}
+  if(window.__SAT_VIEW_CONTROLLER__)return {name:'Controller unavailable',hint:'Check the name and slide index.'};
+  if(document.querySelector('canvas'))return {name:'Canvas',hint:'Select a named object or a point.'};
+  if(document.querySelector('video,audio'))return {name:'Media',hint:'Save the current playback time.'};
+  return {name:'Page',hint:'Hold a target to see its layers.'};
+}
 function frameStep(win) {
-  try { return tools.cleanStep(win.__SHOW_AND_TELL__?.view?.state?.()); } catch {}
+  try { return tools.cleanStep(tools.controller(win)?.state?.()); } catch {}
 }
 export function returnPoint(el) {
   const doc = el.ownerDocument, view = deck(doc);
@@ -91,9 +104,21 @@ async function restoreStep(win, raw, active) {
   if (!step || !active()) return false;
   const matches = () => equal(step, frameStep(win));
   if (matches()) return true;
-  const view = win.__SHOW_AND_TELL__?.view;
+  // Restoring the host can start a lazy iframe's asset and GPU warm-up.
+  // Wait for a camera deck to finish that work before starting the actual
+  // navigation deadline. A second jump or closing the Inbox cancels both.
+  const camera = Number.isInteger(step.slide) && Number.isInteger(step.x) && Number.isInteger(step.y);
+  const view = await waitFor(() => {
+    const current=tools.controller(win);
+    if(current!==win.__SHOW_AND_TELL__?.view && current?.kind==='Camera deck' && !current.ready())return;
+    return current;
+  },active,camera?7000:1000);
   if (typeof view?.restore !== 'function') return false;
-  await Promise.race([Promise.resolve(view.restore({ ...step })), sleep(2700)]);
+  let running=true;
+  try {
+    const restore=view===win.__SHOW_AND_TELL__?.view ? view.restore({...step}) : view.restore({...step},()=>running && active());
+    await Promise.race([Promise.resolve(restore),sleep(2700)]);
+  } finally {running=false;}
   return waitFor(matches, active, 700);
 }
 const validSlide = s => Array.isArray(s?.at) && s.at.length <= 3 && s.at.every(x => Number.isInteger(x) && x >= -1 && x <= 10000);
@@ -158,7 +183,12 @@ export async function returnToNote(a, active, local) {
     if (view?.target && !a.edit && !a.copy && !view.target.includes(tools.read(n).target)) return;
     return n;
   }, active);
-  if (!el) return { issue: 'The original target isn’t visible here. Your feedback is still in the inbox.' };
+  if (!el) {
+    if (visible(initial) && view?.target && !view.target.includes(tools.read(initial).target))
+      return {issue:'Possible match. The content has changed. Check the saved location before reattaching.'};
+    return { issue: 'The original target isn’t visible here. Your feedback is still in the inbox.' };
+  }
+  if (!groupMatches(a,el)) return {issue:'Several records may match, or the original changed. Check the saved location and reattach to confirm.'};
   const r = pageRect(el);
   if (r.bottom <= 0 || r.right <= 0 || r.top >= innerHeight || r.left >= innerWidth || !view?.scroll)
     el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
@@ -166,6 +196,7 @@ export async function returnToNote(a, active, local) {
     return { issue: 'The object isn’t visible from this view. Try the original camera angle.' };
   if (!active()) return {};
   const held = view?.motion && holdMotion(el,view.motion);
-  return { el, hint: held ? 'Animation held briefly at your note.' : held === false ? 'Target found. Check the animation timing.' :
+  const confirmed=!!(view?.target && (partOf(a) || wanted?.image || wanted?.title || view.step || a.playhead || context?.group));
+  return { el, confirmed, hint: held ? 'Animation held briefly at your note.' : held === false ? 'Target found. Check the animation timing.' :
     !partOf(a) && el.localName === 'canvas' ? 'Canvas position only. Drag a region for more detail.' : '' };
 }

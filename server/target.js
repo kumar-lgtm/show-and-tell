@@ -83,7 +83,7 @@ export function pickTarget(selectors, hints, out) {
   // never resolve to the next card with the same Buy button.
   const anchor = path => {
     const first = path.split(' > ')[0];
-    return /\[data-(?:anchor|item|item-id|record-id|row-id|row-key|id|key|testid|test-id|test|cy|qa)=/.test(first) ||
+    return /\[data-(?:anchor|item|item-id|record-id|row-id|row-key|id|key|testid|test-id|test|cy|qa|fig-d|fig-m|pencil-id)=/.test(first) ||
       (first.startsWith('#') && first !== path) ? first : null;
   };
   const options = scoped.length ? scoped : all;
