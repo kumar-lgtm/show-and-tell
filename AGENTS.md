@@ -39,7 +39,12 @@ and expand the replay row in Check. For maintenance, start with the
 the dev server as usual. `<name>` is the plugin's `name` option, else the
 `package.json` name sanitised; the dev server's log prints it. Skip to step 4.
 
-Otherwise, the short way: with the app's dev server running, start
+For static HTML or a trusted Vite app with dependencies installed and
+no dev server running, use `kit setup <project dir>`. Open the printed
+URL and check one selection. Try picking a moving part before adding
+any Three.js hooks. Stop this preview with Ctrl+C. Skip to step 4.
+
+With the app's dev server already running, start
 `kit start <project dir>` in the background. It finds the dev server (pass
 `--origin` when several are running), adds the loader line, starts the review
 server on a free port and prints the page URL and the project `<name>`. Stopping

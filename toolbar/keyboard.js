@@ -1,8 +1,8 @@
 /**
  * Who has the keyboard: the project, or Review.
  *
- * One key does one thing. While the toolbar is closed every key is the
- * project's, except the one that opens it. While it is open (Review) the page
+ * One key does one thing. When closed, only the launcher and
+ * enabled quick tools can start Review. While it is open (Review) the page
  * holds its place: a letter picks a tool, a key typed in a note stays in the
  * note, and the page's own shortcuts hear neither the press nor the release.
  *
@@ -21,8 +21,8 @@
  * heard by the page as a release.
  *
  * "Use the page" gives the project its keys with the bar still open. Our own
- * buttons, panels and notes keep the keys pressed in them, and Escape and the
- * launcher still work. Chosen with a press, focus goes back to the page too.
+ * buttons, panels and notes keep the keys pressed in them. Escape, the
+ * launcher and enabled quick tools still work.
  *
  * What a page can do (all optional):
  *
@@ -35,6 +35,7 @@
  *   <div data-show-and-tell-keys>               // keys pressed in here stay the page's during Review
  *   <div data-show-and-tell-keys="Space,ArrowLeft,i">   // only these do
  */
+import { watchFrames } from './selector.js';
 import { installKeyGuard } from '../server/key-guard.js';
 
 /** The two key maps. A letter not in the map does nothing in Review. */
@@ -44,7 +45,7 @@ export const MAPS = {
   classic: { comment: 'N', edit: 'T', tweak: 'D', voice: 'V', layout: 'L', pause: 'P', markers: 'H', copy: 'C', help: '?' },
 };
 /** `launcher` is a KeyboardEvent.code, or '' for none. `alias` is Cmd or Ctrl, Shift, F. */
-export const DEFAULTS = { map: 'review', launcher: 'Backquote', alias: true };
+export const DEFAULTS = { map: 'review', launcher: 'Backquote', alias: true, quick: true };
 // Browser-local, like the toolbar's position: a `show-and-tell-*` key would ride the KV bridge to every reviewer.
 const STORE = () => 'feedback-toolbar-keys:' + (window.__SAT_PROJECT__ || location.pathname);
 const USED_BEFORE = ['feedback-toolbar-reviewer', 'feedback-toolbar-placed', 'feedback-toolbar-position'];
@@ -61,6 +62,7 @@ export function cleanKeys(...sources) {
     if (Object.hasOwn(MAPS, s.map)) out.map = s.map;
     if (s.launcher === false || s.launcher === '') out.launcher = '';
     else if (typeof s.launcher === 'string' && canLaunch(s.launcher)) out.launcher = s.launcher;
+    if (typeof s.quick === 'boolean') out.quick = s.quick;
     if (typeof s.alias === 'boolean') out.alias = s.alias;
   }
   return out;
@@ -105,7 +107,7 @@ const CHROME = '[data-feedback-toolbar],[data-sat-root],[data-annotation-popup],
 const shell = () => document.querySelector(SHELL);
 const expanded = (s = shell()) => !!s && /expanded/.test(s.className);
 const inChrome = (e) => e.composedPath().some((n) => n instanceof Element && n.matches(CHROME));
-const inPageText = (e) => !!window.__SAT_EDIT__?.active && e.composedPath().some((n) => n instanceof Element && n.matches('[data-sk-edit]'));
+const inPageText = (e) => !!window.__SAT_EDIT__?.active && e.composedPath().some((n) => n?.nodeType === 1 && n.matches('[data-sk-edit]'));
 const recording = () => !!window.__SAT_VOICE_RECORDING__ && window.__SAT_VOICE_KIND__ === 'session';
 const usingPage = () => !!window.__SAT_NATIVE__?.usingPage && expanded();
 const checking = () => !!window.__SAT_CHECK__?.showing?.();
@@ -129,6 +131,8 @@ const theirs = new WeakSet();
 /** Was this press given to the page? Asked by handlers of ours that hear it all the same. */
 export const isTheirs = (e) => theirs.has(e);
 const idOf = (e) => e.code || e.key;
+// Keep game controls, disabled launchers and explicitly reserved page keys intact.
+export const quickKeys = () => !!(settings.quick && settings.launcher && !window.__SAT_GAME__);
 const chord = (e) => settings.alias && (e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && letterOf(e) === 'F';
 function launches(e) {
   if (!settings.launcher) return false;
@@ -139,7 +143,7 @@ function launches(e) {
 }
 /** A part of the page that keeps its keys during Review: a player's controls. */
 function pagesOwn(e) {
-  const at = e.composedPath().find((n) => n instanceof Element && n.hasAttribute('data-show-and-tell-keys'));
+  const at = e.composedPath().find((n) => n?.nodeType === 1 && n.hasAttribute('data-show-and-tell-keys'));
   if (!at) return false;
   const list = at.getAttribute('data-show-and-tell-keys').split(',').map((k) => k.trim().toLowerCase()).filter(Boolean);
   return !list.length || list.includes(e.key === ' ' ? 'space' : String(e.key).toLowerCase());
@@ -152,7 +156,7 @@ function decide(e) {
   if (e.repeat && before) return before === HIDE && e.key === 'Escape' ? CLAIM : before;
   if (capture) return { kind: 'claim', run: capture };
   const composing = e.isComposing || e.keyCode === 229, text = typing(e), review = owner() === 'review';
-  // The closed toolbar is a button on the page: Enter and Space press it, and every other key is the project's.
+  // The closed toolbar is a button on the page: Enter and Space press it, even when tool keys are off.
   const s = shell(), onButton = !!s && !expanded(s) && e.composedPath()[0] === s;
   const ours = !onButton && inChrome(e) || inPageText(e);
   if (composing) return ours ? STOP : PASS;
@@ -160,10 +164,21 @@ function decide(e) {
   if (!handled && s && !e.repeat && (chord(e) || launches(e))) return { kind: 'claim', run: toggle };
   const altGr = !!e.getModifierState?.('AltGraph'), bare = !e.metaKey && !e.ctrlKey && !e.altKey && !altGr;
   // Always Review's, even from a field on the page, or there would be no way back out of it. One press, one layer.
+  // A reselect is ahead of the editor. Its standalone key listener, like
+  // project listeners on window, cannot hear keys hidden by the guard.
+  if (e.key === 'Escape' && window.__SAT_EDIT__?.cancelPlacement)
+    return { kind: 'claim', run: () => window.__SAT_EDIT__.cancelPlacement(null) };
   if (e.key === 'Escape') return review || usingPage() || ours || recording() && !text || dialogUp() ? HIDE : PASS;
   if (onButton && bare && (e.key === 'Enter' || e.key === ' ')) return HIDE;
   if (pagesOwn(e)) return PASS;
   if (ours && text) return HIDE;
+  if (s && !review && !ours && !text && bare && !handled && !e.repeat && quickKeys() && !recording()) {
+    const action = actionFor(e, settings.map);
+    if (commands.canStart?.(action) && !dialogUp()) return { kind: 'claim', action, run() {
+      if (!expanded(s)) toggle();
+      if (expanded(s)) commands[action]();
+    } };
+  }
   if ((review || ours && usingPage()) && !text) {
     const action = bare && !handled && !e.repeat && expanded(s) && !recordingPaused() ? actionFor(e, settings.map) : '';
     if (action && commands[action]) return { kind: 'claim', run: () => commands[action](), action };
@@ -193,7 +208,7 @@ function onlyTheBrowser(e) {
   return t === document.body && !checking() && !document.querySelector('[data-sk-arrange]');
 }
 
-function onKey(e) {
+function onKey(e, framed = false) {
   const v = decide(e), id = idOf(e);
   if (e.type === 'keyup') held.delete(id);
   // Not a repeat: one of a key the project is holding is hidden in a note, but its release is still the project's.
@@ -204,12 +219,27 @@ function onKey(e) {
   // (beforeinput and input), without bubbling the key through the project.
   if (v.kind === 'hide' && !inChrome(e)) {
     const line = inPageText(e) && e.composedPath().find(n => n?.matches?.('[data-sk-edit]'));
+    if (framed && e.key === 'Escape') {
+      e.preventDefault(); e.stopImmediatePropagation();
+      if (e.type === 'keydown' && !e.repeat) {
+        if (line) { line.blur(); shell()?.querySelector('[data-mode=edit]')?.focus({ preventScroll: true }); }
+        else if (!commands.closePanel?.()) toggle();
+      }
+      return;
+    }
     if (line && e.key !== 'Escape') {
       window.__SAT_EDIT__?.handleKey?.(e, line);
       e.stopImmediatePropagation();
       return;
     }
     if (e.type === 'keyup') { e.stopImmediatePropagation(); return; }
+  }
+  // A frame's events never reach our document handlers. Stop review keys
+  // before the deck can move, including default activation of focused controls.
+  if (framed && v.kind === 'hide') {
+    e.stopImmediatePropagation();
+    if (e.key !== 'Tab') e.preventDefault();
+    return;
   }
   if (v.kind === 'hide' && (guard.early || !onlyTheBrowser(e))) { guard.hide(e); return; }
   e.stopImmediatePropagation();
@@ -259,19 +289,25 @@ function fullFrame() {
   const r = n.getBoundingClientRect(), w = Math.min(r.right, innerWidth) - Math.max(r.left, 0), h = Math.min(r.bottom, innerHeight) - Math.max(r.top, 0);
   return w * h >= innerWidth * innerHeight * .75 ? n : null;
 }
-/** Focus is in a frame now, where the guard doesn't reach: the two keys that lead back out still have to work. */
-function frameKey(e) {
-  if (!usingPage() || e.isComposing || e.repeat || !(e.key === 'Escape' || !e.defaultPrevented && (chord(e) || launches(e)))) return;
-  e.preventDefault(); e.stopImmediatePropagation();
-  const view = e.currentTarget, up = (k) => { if (k.code !== e.code) return; k.stopImmediatePropagation(); view.removeEventListener('keyup', up, true); };
-  view.addEventListener('keyup', up, true); // the release is ours too
-  if (e.key !== 'Escape' || !commands.closePanel?.()) toggle();
+/** Keyboard events stay in the focused document. Use the same decision and
+ * held-key ledger from the first press, even before Review has ever opened. */
+function frameKey(e) { onKey(e, true); }
+function listenFrame(doc) {
+  const view = doc.defaultView;
+  if (!view || view.__SAT_KEYS__?.on) return;
+  // Setup installed this guard ahead of the project. Other embeds use capture.
+  const early = view.__SAT_KEYS__;
+  if (early) {
+    early.on = frameKey;
+    return () => { if (early.on === frameKey) early.on = null; };
+  }
+  const types = ['keydown', 'keyup', 'keypress'];
+  for (const type of types) view.addEventListener(type, frameKey, true);
+  return () => { for (const type of types) view.removeEventListener(type, frameKey, true); };
 }
-const tend = (frame) => inside(frame)?.addEventListener('keydown', frameKey, true);
 /** Focus a frame's page, and the frame inside it that had focus. Never a field: arrows and Space would type. */
 function enterFrame(frame) {
-  tend(frame);
-  for (let next; isFrame(next = inside(frame).document.activeElement) && inside(next);) tend(frame = next);
+  for (let next; isFrame(next = inside(frame).document.activeElement) && inside(next);) frame = next;
   const at = inside(frame).document.activeElement;
   if (isText(at)) at.blur();
   frame.focus({ preventScroll: true });
@@ -352,7 +388,7 @@ export function startKeyboard(from) {
   addEventListener('click', (e) => { pressed = !!e.detail && inChrome(e); if (pressed) setTimeout(() => { pressed = false; }, 0); }, true);
   const noteFocus = () => { const a = deepFocus(); if (ofPage(a)) lastFocus = a; };
   addEventListener('focusin', () => { noteFocus(); if (usingPage()) setTimeout(changed, 0); }, true); // a note opened or closed
-  addEventListener('blur', () => setTimeout(() => { noteFocus(); if (usingPage() && isFrame(deepFocus())) tend(deepFocus()); }, 0)); // focus went into a frame
-  document.addEventListener('load', (e) => { if (usingPage() && isFrame(e.target)) tend(e.target); }, true); // its next page
+  addEventListener('blur', () => setTimeout(noteFocus, 0));
+  watchFrames(listenFrame);
   window.__SHOW_AND_TELL__ = { ...(window.__SHOW_AND_TELL__ || {}), keys: { get owner() { return owner(); }, get early() { return guard.early; }, owns: (e) => decide(e).kind !== 'pass' } };
 }

@@ -75,6 +75,22 @@ Skip this if you will only follow `AGENTS.md`; it covers the same round.
 Pick a stable name for the project, lowercase letters, digits and dashes, for
 example `acme-site`. Use the same name every time.
 
+**Static HTML or a trusted Vite project with dependencies installed**
+
+```bash
+st setup /path/to/project --name acme-site --check
+st setup /path/to/project --name acme-site
+```
+
+The first command reads the entry point and package metadata. The second
+starts the preview. Vite loads the project's own config. Open the printed
+URL and verify one toolbar, including on a page with a same-origin frame.
+For a moving 3D scene, select a part, save a note, navigate away and return.
+Check the pin on reload before adding any custom geometry hook. See
+[automatic picking](annotation-engine.md#automatic-picking-inside-merged-meshes)
+for the supported cases. Stop setup with Ctrl+C. These previews inject the
+loader at serve time and need no cleanup in the project files.
+
 **Any project with a dev server** (plain HTML, Vite, Next.js, Astro, SvelteKit,
 CRA, Ghost, Storybook):
 

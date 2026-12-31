@@ -96,9 +96,9 @@ const mode = (p) => p.evaluate(() => document.querySelector('[data-mode][aria-pr
 const title = (p) => p.evaluate(() => [...document.querySelectorAll('.sk-edit-ui')].map((h) => h.shadowRoot.querySelector('section[aria-label="Review tools"]')).find(Boolean)).then(() => p.locator('section[aria-label="Review tools"]').evaluate((n) => (n.hidden ? '' : n.querySelector('#title').textContent)));
 const done = async (p) => { assert.deepEqual(p.errors, []); await p.context().close(); };
 
-test('the project has every key until Review opens', { skip, timeout: 60000 }, async () => {
+test('the closed toolbar leaves non-tool keys with the project', { skip, timeout: 60000 }, async () => {
   const p = await visit();
-  for (const key of ['t', 'c', 'e', 'v', 'i', 'n', 'd', 'x', 's', 'Shift+T', 'ArrowRight', 'Escape', 'Enter']) {
+  for (const key of ['t', 'v', 'i', 'n', 'd', 'x', 's', 'Shift+T', 'Shift+C', 'Shift+E', 'ArrowRight', 'Escape', 'Enter']) {
     const h = await press(p, key), code = { ArrowRight: 'ArrowRight', Escape: 'Escape', Enter: 'Enter' }[key] || 'Key' + key.at(-1).toUpperCase();
     for (const who of ['window-capture', 'window', 'document-capture', 'object', 'window-property', 'body-property'])
       for (const type of ['keydown', 'keyup']) assert.equal(h.heard.filter((x) => x === `${who} ${type} ${code}`).length, 1, `${key}: ${who} ${type}`);
@@ -109,6 +109,27 @@ test('the project has every key until Review opens', { skip, timeout: 60000 }, a
   await p.locator(SHELL).focus();
   assert.equal((await press(p, 'ArrowRight')).slide, 2);
   assert.deepEqual(await press(p, 'Enter'), SILENT); await until(p, true);
+  await done(p);
+});
+
+test('start directly in Comment or Edit, then toggle out without an active tool intercepting the page', { skip, timeout: 45000 }, async () => {
+  const p = await visit();
+  for (const [key, tool] of [['c', 'comment'], ['e', 'edit']]) {
+    assert.deepEqual(await press(p, key), SILENT);
+    await until(p, true); assert.equal(await mode(p), tool);
+    assert.deepEqual(await press(p, 'Backquote'), SILENT);
+    await until(p, false);
+    assert.equal(await p.evaluate(() => window.__SAT_EDIT__.active), false);
+    assert.equal((await press(p, 'ArrowRight')).slide, 2);
+  }
+  await review(p); await p.keyboard.press('Shift+Slash');
+  await p.locator('[data-focus=keys-quick]').uncheck();
+  await p.keyboard.press('Backquote'); await until(p, false);
+  await p.reload(); await p.waitForFunction(() => window.__SAT_REVIEW__);
+  for (const key of ['c', 'e']) {
+    assert.ok((await press(p, key)).heard.includes('window keydown Key' + key.toUpperCase()));
+    assert.equal(await isOpen(p), false);
+  }
   await done(p);
 });
 
@@ -297,7 +318,7 @@ test('the keys can be changed, turned off and put back; every label follows', { 
   await panel.getByRole('button', { name: /^Classic/ }).click(); assert.match(await list(), /Tweak\s+D\b/); assert.match(await list(), /Edit text\s+T\b/);
   assert.equal(await panel.locator('button[data-focus=keys-classic]').evaluate((b) => b.getRootNode().activeElement === b), true, 'focus stays on the choice');
   assert.deepEqual((await labels()).tools, { comment: ['N', 'N'], voice: ['V', 'V'], edit: ['T', 'T'], tweak: ['D', 'D'], inbox: [null, null] });
-  await panel.getByRole('checkbox').uncheck();
+  await panel.locator('[data-focus=keys-alias]').uncheck();
   await p.keyboard.press('Escape'); assert.deepEqual(await press(p, 'd'), SILENT); assert.equal(await mode(p), 'tweak'); await p.keyboard.press('n'); assert.equal(await mode(p), 'comment');
   for (const key of ['x', 's']) assert.deepEqual(await press(p, key), SILENT, key);
   assert.deepEqual(await press(p, 'r'), SILENT); await until(p, false); assert.equal((await labels()).open, 'R');

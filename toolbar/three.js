@@ -1,6 +1,7 @@
 // A 3D target is a rung inside the actual canvas. The object graph never
 // leaves the page. A stored note carries only a small, plain-data anchor.
 import { threeTools } from '../server/three-pick.js';
+import { batchHit, batchPlace, deformed, isDeformed } from './three-parts.js';
 import { cleanThree } from '../server/spot.js';
 import { canvasDisplay } from './picture.js';
 import { onPage, pageRect } from './selector.js';
@@ -25,12 +26,18 @@ export function hasThree(el) {
   return el?.localName === 'canvas' && !el.ownerDocument.defaultView?.__SAT_GAME__ &&
     (typeof el.showAndTellThree === 'function' || !!observed(el)?.renders.length);
 }
+const drawFor = (state, stage) => state?.renders.find(r => r.camera === stage.camera && r.scene === stage.scene);
 function view(el, x, y) {
   if (!hasThree(el)) return;
   const state = observed(el);
   let tool = tools.get(el);
   if (!tool || tool.state !== state) {
-    tool = { state, auto: state && threeTools(state) };
+    tool = { state, auto: state && threeTools({
+      get renders() { return state.renders; },
+      deform: (o, stage) => el.ownerDocument.defaultView.__SHOW_AND_TELL__?.observeDrawing === false ?
+        o : deformed(o, { camera: stage.camera, draw: drawFor(state, stage) }),
+      deformed: isDeformed,
+    }) };
     tools.set(el, tool);
   }
   const stage = tool.auto?.stage(x, y);
@@ -94,9 +101,20 @@ export function threeAt(el, point, hover = false) {
     const viewCenter = width < 1 || height < 1 ? [left + width / 2, bottom + height / 2] : undefined;
     const world = object.position.clone().fromArray(local).applyMatrix4(matrix(object, instance));
     const rungs = [];
-    for (let o = object; o && o !== scene && rungs.length < 6; o = o.parent) {
+    const batch = batchHit(object, triangle, el);
+    if (batch) {
+      const { o, p, owner, offset } = batch;
+      const route = path(o, scene);
+      const t = cleanThree({ way: route.way, names: [...route.names, ...(!name(o) && owner ? [owner] : []), p.label].slice(-6),
+        id: p.id, scene: name(scene), kind: 'part', shape: shape(o), local, position: world.toArray(), view: viewCenter,
+        triangle: offset, weights, material: o.material.name || o.material.type, source: o.userData?.source });
+      if (t) rungs.push({ canvas: el, three: t, label: '3D · ' + p.label });
+      if (hover) return rungs;
+    }
+    for (let o = batch?.o || object; o && o !== scene && rungs.length < 6; o = o.parent) {
       const leaf = o === object;
-      if (!leaf && !(name(o) || id(o))) continue;
+      const owner = batch?.o === o && batch.owner;
+      if (!leaf && !(owner || name(o) || id(o))) continue;
       const paint = leaf && [o.material].flat()[hit.material];
       const t = cleanThree({ ...path(o, scene), id: id(o), scene: name(scene), kind: kind(o), shape: shape(o),
         ...(leaf ? { local, instance, triangle, weights } : { local: world.clone().applyMatrix4(o.matrixWorld.clone().invert()).toArray() }),
@@ -104,6 +122,7 @@ export function threeAt(el, point, hover = false) {
         color: paint?.color?.isColor ? '#' + paint.color.getHexString() : undefined,
         source: o.userData?.source });
       if (!t) continue;
+      if (owner && !name(o)) t.names = [...t.names, owner].slice(-6);
       // Unnamed and ambiguous meshes are safe to follow during this run only.
       // Object3D.uuid is not a persistent identifier across rebuilds.
       if ((!name(o) && !id(o)) || (!hover && identify(scene, t) !== o)) {
@@ -111,7 +130,7 @@ export function threeAt(el, point, hover = false) {
         t.session = o.uuid;
       }
       resolved.set(t, o);
-      rungs.push({ canvas: el, three: t, label: threeLabel(o, t) });
+      rungs.push({ canvas: el, three: t, label: owner ? '3D · '+owner : threeLabel(o, t) });
       if (hover) break;
     }
     return rungs;
@@ -165,7 +184,7 @@ export function threeFrame(el, [u, v] = [0.5, 0.5]) {
     if (!Number.isFinite(u + v) || (clip && (u < 0 || u > 1 || v < 0 || v > 1))) return null;
     return { x: r.left + r.width * u, y: r.top + r.height * v };
   }
-  return { scene, camera, project };
+  return { scene, camera, project, draw: drawFor(observed(el), stage) };
 }
 
 /** null means the scene, target or hit is out of view. Never attach to a
@@ -175,6 +194,11 @@ export function threePlace(el, t, box = false, frame) {
     const current = frame === undefined ? threeFrame(el, t?.view) : frame;
     if (!current || !t || name(current.scene) !== (t.scene || '')) return null;
     const { scene, camera, project } = current;
+    if (t.kind === 'part') {
+      if (el.showAndTellThree || el.ownerDocument.defaultView.__SHOW_AND_TELL__?.observeDrawing === false) return null;
+      const hit = batchPlace(scene, camera, t, box, current.draw);
+      return hit ? (box ? bounds(hit.piece, undefined, project) : project(hit.position, true)) : null;
+    }
     let o = resolved.get(t);
     let root = o;
     while (root?.parent && root !== scene) root = root.parent;

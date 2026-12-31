@@ -2,15 +2,16 @@
 
 ## Who has the keyboard?
 
-Open Review with the round button or the backquote key (`` ` ``). Cmd+Shift+F
+Toggle Review with the round button or the backquote key (`` ` ``). Cmd+Shift+F
 or Ctrl+Shift+F also works if the browser delivers it. **More → Keyboard**
-lets you choose a different key, turn off either shortcut or select **Classic**.
-Turn both off for a click-only launcher on a project with its own shortcuts.
+lets you change the toggle key, disable quick shortcuts or select **Classic**.
+Turning off the single-key launcher also disables quick shortcuts. Turn off
+the modifier shortcut too for a click-only launcher.
 These preferences stay in this browser for this project.
 
 | Where you are | What the keys do |
 | --- | --- |
-| Project, with Review closed | The page keeps its shortcuts, including Shift+T. Backquote stays text in an editor. |
+| Closed or using the page | C starts Comment and E starts Edit text. In Classic use N and T. Games keep their tool keys. Backquote and letters stay text in an editor. |
 | Review | C comments, E edits text, T tweaks styles, V opens Talk, I opens the Inbox and ? shows the keys. |
 | Writing | Letters, arrow keys, Space and undo stay in the field. Enter finishes a note or line. Shift+Enter inserts a line break. |
 | Inbox | With the inbox focused, Cmd/Ctrl+Enter sends the round when Send is available. Inside a reply it submits only that reply. |
@@ -22,6 +23,13 @@ markers, P for pause, L for layout and C for copy. Open **Edit text → All text
 for a full-page copy pass. Clear and Send have named controls.
 
 ### Integrating a deck or tool
+
+With `setup`, you can focus a slide inside a same-origin frame and start
+reviewing it directly. Click the text in Edit text mode, type your change,
+then press Enter to finish the line. Press backquote to return to the deck.
+Clicking the slide background during an edit keeps the current slide in place.
+For a project that already uses the tool keys, set
+`window.__SHOW_AND_TELL__ = { keys: { quick: false } }` before the toolbar loads.
 
 Load the review script before application scripts. A toolbar loaded late
 cannot take back a key an earlier listener already received. The Keyboard

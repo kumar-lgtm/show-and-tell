@@ -3,10 +3,13 @@
  * the map in use (keyboard.js), so the list, the tooltips and what a key does
  * can't disagree.
  */
-import { keyFor, keySettings, setKeys, launcherName, nextKey, canLaunch, late } from './keyboard.js';
+import { keyFor, keySettings, setKeys, launcherName, nextKey, canLaunch, late, quickKeys } from './keyboard.js';
 
 const mac = () => /Mac|iPhone|iPad/.test(navigator.platform);
 export const keysCSS = `
+    .owner.launch:not([hidden]){display:flex;align-items:center;gap:12px;padding:7px 10px}
+    .launch span{display:flex;align-items:center;gap:5px}
+    .launch kbd{font:600 12px/18px var(--sk-font);min-width:18px;text-align:center;padding:0 2px;border-radius:4px;box-shadow:inset 0 0 0 1px var(--sk-hairline);background:var(--sk-raised)}
     .keys{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 12px;align-items:center;margin:0 0 12px}
     .keys dt{color:var(--sk-text)}.keys dd{margin:0;text-align:right;white-space:nowrap}
     .keys kbd{display:inline-block;min-width:20px;padding:1px 5px;border:1px solid var(--sk-hairline);border-radius:5px;font:12px/16px var(--sk-font);text-align:center;color:var(--sk-text-2)}
@@ -22,6 +25,51 @@ export const keysCSS = `
 
 const TOOLS = [['comment', 'Comment'], ['edit', 'Edit text'], ['tweak', 'Tweak'], ['voice', 'Talk'], ['inbox', 'Inbox'], ['layout', 'Layout moves'], ['pause', 'Pause animations'], ['markers', 'Show or hide markers'], ['copy', 'Copy notes'], ['help', 'This list']];
 let waiting = null;
+/** Introduce the closed button on automatic previews. Keep its shortcuts
+ * available on hover and focus without adding a hit area over the project. */
+export function launcherHint(root, canEdit) {
+  const hint = document.createElement('div');
+  hint.className = 'owner launch'; hint.hidden = true;
+  hint.setAttribute('aria-hidden', 'true'); root.append(hint);
+  let intro = !!window.__SAT_SETUP__;
+  function show() {
+    const bar = document.querySelector('[data-sat-toolbar] .sat-shell.collapsed');
+    hint.hidden = true;
+    if (!bar || !(intro || bar.matches(':hover,:focus-visible'))) return;
+    const pos = bar.getBoundingClientRect();
+    hint.replaceChildren();
+    const add = (label, key) => {
+      const item = document.createElement('span');
+      if (key) { const k = document.createElement('kbd'); k.textContent = key; item.append(k); }
+      item.append(label); hint.append(item);
+    };
+    const touch = matchMedia('(pointer:coarse)').matches;
+    add('Show & tell', !touch && launcherName());
+    if (!touch && quickKeys()) {
+      add('Comment', keyFor('comment'));
+      if (canEdit) add('Edit text', keyFor('edit'));
+    }
+    hint.hidden = false;
+    const w = hint.offsetWidth, h = hint.offsetHeight;
+    if (w > innerWidth - 16) { hint.hidden = true; return; }
+    const left = pos.left >= w + 18, beside = left || pos.right + w + 18 <= innerWidth;
+    const x = left ? pos.left - w - 10 : beside ? pos.right + 10 : pos.right - w;
+    const y = beside ? pos.top + (pos.height - h) / 2 : pos.top >= h + 18 ? pos.top - h - 10 : pos.bottom + 10;
+    hint.style.left = Math.round(Math.max(8, Math.min(x, innerWidth - w - 8))) + 'px';
+    hint.style.top = Math.round(Math.max(8, Math.min(y, innerHeight - h - 8))) + 'px';
+  }
+  const hide = () => { intro = false; hint.hidden = true; };
+  for (const type of ['pointerover', 'pointerout', 'focusin', 'focusout']) document.addEventListener(type, e => {
+    if (e.target.closest?.('.sat-shell.collapsed')) requestAnimationFrame(show);
+  }, true);
+  document.addEventListener('pointerdown', hide, true);
+  document.addEventListener('show-and-tell:keys', hide);
+  document.addEventListener('show-and-tell:toolbar-position', () => { if (!hint.hidden) requestAnimationFrame(show); });
+  if (intro) {
+    setTimeout(show, 450);
+    setTimeout(() => { intro = false; show(); }, 5500);
+  }
+}
 /** Leaving the panel stops waiting for a key. */
 export function stopWaiting() { waiting?.(); waiting = null; }
 
@@ -37,7 +85,7 @@ export function paintKeys(body, { say, repaint }) {
   row('New line', ['Shift', 'Enter']);
   row('Send, from the inbox', [mac() ? '⌘' : 'Ctrl', 'Enter']);
   row('Go back one step', ['Esc']);
-  body.append(make('p', { className: 'hint', textContent: 'While the toolbar is open, Review has the keys. Close it and the page has them back.' }), list);
+  body.append(make('p', { className: 'hint', textContent: 'Use the page to interact with the project. Turn off quick shortcuts below if the project needs those keys.' }), list);
 
   const set = (...kids) => body.append(make('div', { className: 'key-set' }, ...kids));
   const button = (textContent, focus, onclick) => { const b = make('button', { type: 'button', className: 'ghost', textContent, onclick }); b.dataset.focus = focus; return b; };
@@ -65,5 +113,12 @@ export function paintKeys(body, { say, repaint }) {
   const also = make('input', { type: 'checkbox', checked: now.alias, onchange: () => { setKeys({ alias: also.checked }); repaint(); } });
   also.dataset.focus = 'keys-alias';
   set(make('label', {}, also, `Also open with ${chord.join(mac() ? '' : '+')}`));
+  if (now.launcher && !window.__SAT_GAME__) {
+    const quick = make('input', { type: 'checkbox', checked: now.quick, onchange: () => { setKeys({ quick: quick.checked }); repaint(); } });
+    quick.dataset.focus = 'keys-quick';
+    const actions = [`${keyFor('comment')} for Comment`];
+    if (window.__SAT_EDIT__) actions.push(`${keyFor('edit')} for Edit text`);
+    set(make('label', {}, quick, `Quick shortcuts for ${actions.join(' and ')}`));
+  }
   if (late()) body.append(make('p', { className: 'hint late', textContent: 'This page was running before the toolbar loaded, so some of its own shortcuts may still hear keys you press here.' }));
 }

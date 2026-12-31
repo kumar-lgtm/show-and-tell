@@ -5,6 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { keyGuardScript } from '../server/key-guard.js';
 import { createRequire } from 'node:module';
 
 const HEAR = `<script>window.heard=[];window.slide=1;for(const t of ['keydown','keyup'])addEventListener(t,e=>{heard.push(t+' '+e.code+(e.isTrusted?'':' fake'));if(t==='keydown'&&(e.code==='ArrowRight'||e.code==='Space'))slide++;});</script>`;
@@ -24,7 +25,7 @@ test('Use the page gives the project its keys', { skip: !process.env.SHOW_AND_TE
     if (path === '/__review/show-and-tell.js') { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(code); }
     if (path.startsWith('/__review/')) return app.handler(req, res, path.slice('/__review'.length));
     res.writeHead(200, { 'Content-Type': 'text/html' });
-    res.end({ '/': DECK.replace('<title>', '<script src="/__review/loader.js"></script><title>'), '/framed': FRAMED('/deck'), '/small': FRAMED('/deck', 'width:400px;height:200px'), '/foreign': FRAMED(other + '/deck') }[path] || DECK);
+    res.end({ '/': DECK.replace('<title>', '<script src="/__review/loader.js"></script><title>'), '/framed': FRAMED('/deck'), '/setup': FRAMED('/deck?setup').replace('<title>', '<script>window.__SAT_SETUP__=true</script><title>'), '/small': FRAMED('/deck', 'width:400px;height:200px'), '/foreign': FRAMED(other + '/deck') }[path] || (req.url === '/deck?setup' ? DECK.replace('<title>', `<script>window.__SAT_SETUP__=true;${keyGuardScript()}</script><title>`) : DECK));
   });
   let browser; const errors = [];
   t.after(async () => { await browser?.close(); server.closeAllConnections(); await new Promise((r) => server.close(r)); cleanup(); });
@@ -56,8 +57,8 @@ test('Use the page gives the project its keys', { skip: !process.env.SHOW_AND_TE
   const owner = (p) => p.evaluate(() => window.__SHOW_AND_TELL__.keys.owner);
   const expanded = (p) => p.locator('.sat-shell.expanded').count();
   const moves = async (p, where) => {
-    for (const code of ['ArrowRight', 'Space', 'KeyC'])
-      assert.deepEqual(await press(p, code, where), { heard: [`keydown ${code}`, `keyup ${code}`], slide: code === 'KeyC' ? 1 : 2 }, code);
+    for (const code of ['ArrowRight', 'Space', 'KeyS'])
+      assert.deepEqual(await press(p, code, where), { heard: [`keydown ${code}`, `keyup ${code}`], slide: code === 'KeyS' ? 1 : 2 }, code);
   };
   const SILENT = { heard: [], slide: 1 };
   const comment = async (p, words) => {
@@ -98,6 +99,33 @@ test('Use the page gives the project its keys', { skip: !process.env.SHOW_AND_TE
       await p.context().close();
     });
   }
+
+  run('a focused slide starts Comment and Edit directly, blocking pointer navigation and typing until closed', async () => {
+    const p = await visit('/setup'), f = deckOf(p);
+    await f.locator('#words').click();
+    await f.evaluate(() => {
+      for (const t of ['pointerdown', 'pointerup', 'click', 'beforeinput', 'input', 'focusout'])
+        document.querySelector('main').addEventListener(t, () => slide++);
+    });
+    assert.deepEqual(await press(p, 'c'), SILENT);
+    assert.equal(await expanded(p), 1);
+    await f.locator('#title').click(); await field(p).waitFor();
+    assert.equal(await f.evaluate(() => slide), 1);
+    await p.keyboard.press('Escape'); await field(p).waitFor({ state: 'detached' });
+    await p.keyboard.press('Backquote'); assert.equal(await expanded(p), 0);
+    assert.deepEqual(await press(p, 'e'), SILENT);
+    const line = f.locator('#words[contenteditable=true]');
+    await line.click(); await p.keyboard.press('End'); await p.keyboard.type(' c e n');
+    await p.keyboard.press('Enter');
+    assert.equal(await line.innerText(), 'Some words c e n');
+    await f.locator('main').click({ position: {x: 5, y: 5} });
+    assert.deepEqual(await f.evaluate(() => ({ heard, slide })), SILENT);
+    await p.keyboard.press('Backquote'); assert.equal(await expanded(p), 0);
+    assert.equal(await line.count(), 0); await moves(p);
+    await open(p); await useThePage(p); assert.deepEqual(await press(p, 'c'), SILENT);
+    assert.equal(await owner(p), 'review');
+    await p.context().close();
+  });
 
   run('a full frame nobody had used yet gets the keys, and keeps them on its next page', async () => {
     const p = await visit('/framed'); await open(p); await useThePage(p); await moves(p);

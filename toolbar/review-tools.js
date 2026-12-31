@@ -18,7 +18,7 @@ import { MARK, BUB } from './brand-art.js';
 import { typing, isTheirs, setCommands, keyFor, setKeys, askWhichKeys, launcherName } from './keyboard.js';
 import { parameters, variations } from './variations.js';
 import { reviewContext } from './review-context.js';
-import { keysCSS, paintKeys, stopWaiting } from './keys-panel.js';
+import { keysCSS, paintKeys, stopWaiting, launcherHint } from './keys-panel.js';
 import { reopenNote, installNoteDraft } from './note-draft.js';
 
 const icons = {
@@ -469,11 +469,12 @@ ${keysCSS}
     });
   }
   setCommands({
+    canStart: key => key === 'comment' || (key === 'edit' && !!editMode && !readConfig().media),
     // Escape in a same-origin frame doesn't bubble to the top document.
     closePanel() {
       if (more || sheetOpen) { setMore(false); setSheet(false); return true; }
       if (native()?.flow.state.settings) { native().flow.set({ settings: false }); return true; }
-      if (mode) { open(null, { keepFocus: true }); return true; }
+      if (mode && mode !== 'edits') { open(null, { keepFocus: true }); return true; }
       return false;
     },
     comment: byKey('comment'), voice: byKey('voice'), edit: byKey('edit'), tweak: byKey('tweak'),
@@ -499,12 +500,13 @@ ${keysCSS}
   // Who has the keys, said beside the bar when a key opened it, and for as long
   // as the page has them with the bar still open (Talk, on Interact).
   const ownerTag = document.createElement('div'); ownerTag.className = 'owner'; ownerTag.setAttribute('role', 'status'); ownerTag.hidden = true; ui.root.append(ownerTag);
+  launcherHint(ui.root, !!editMode && !readConfig().media);
   let ownerTimer = 0;
   document.addEventListener('show-and-tell:keys', e => {
     const mine = e.detail.owner === 'review', stay = !mine && barOpen();
     clearTimeout(ownerTimer); ownerTag.hidden = true;
     if (!(stay || mine && e.detail.by === 'key') || innerWidth < 600) return;
-    ownerTag.textContent = mine ? 'Review has the keys' : 'The page has the keys';
+    ownerTag.textContent = mine && launcherName() ? `Press ${launcherName()} to close Review` : mine ? 'Review has the keys' : 'The page has the keys';
     // Once the bar has its full width.
     ownerTimer = setTimeout(() => {
       const r = toolbarShell()?.getBoundingClientRect(); if (!r || !barOpen()) return;
@@ -1877,6 +1879,7 @@ ${keysCSS}
       if(expanded){focused=null;expanded=false;render();e.stopPropagation();}
       // Leaving the text puts focus on the mode button, not the page (UX review 5, #12).
       else if(document.activeElement?.matches?.('[data-sk-edit]')){const t=document.activeElement;if(!focusMode())t.blur();e.stopPropagation();}
+      else if(editMode?.active && !e.defaultPrevented){editMode.toggle(false);e.stopPropagation();}
       return;
     }
     if(mode){open(null);e.stopPropagation();}

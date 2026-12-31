@@ -43,6 +43,14 @@ S="$KIT/skill/show-and-tell/scripts"
 
 ## Start
 
+For a fresh manual review on static HTML or a trusted Vite project with
+dependencies installed, run `st setup <project dir> --check`, then
+`st setup <project dir> --name <name>` in the background. This replaces
+steps 2 and 3 below. Verify the printed URL, one toolbar and a real selection.
+For Three.js, try an individual part and confirm its pin on reload before
+writing a geometry adapter. See `$KIT/docs/annotation-engine.md`. Stop only
+the preview you started. Its loader stays out of the project files.
+
 1. **Voice is built in**: `serve` starts a local speech model the first time the reviewer opens Talk. If they will use Talk, read `references/options.md` § Voice now, before `serve`: the first run on a machine takes a few minutes, and setting `SHOW_AND_TELL_TRANSCRIBE_URL` replaces the built-in model (use it only for your own service or a bridge you started).
    **Short way for steps 2 and 3:** `st start <project dir> [--origin <dev server>] [--critique]` in the background. It finds the dev server (pass `--origin` when several run), picks a free port, adds the loader line and prints the URL and `<name>`; stopping it takes the line out again.
 2. **Review server** (skip with a plugin), in the background:

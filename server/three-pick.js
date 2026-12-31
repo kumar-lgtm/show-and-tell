@@ -88,7 +88,7 @@ export function threeTools(g) {
         if ((paint.side === 0 && det < 0) || (paint.side === 1 && det > 0)) continue;
         surface.local = from.map((x, k) => x + t * dir[k]);
         surface.material = material;
-        if (moved) { surface.triangle = [ia, ib, ic]; surface.weights = [1 - u - v, u, v]; }
+        if (moved || g.deformed?.(o)) { surface.triangle = [ia, ib, ic]; surface.weights = [1 - u - v, u, v]; }
       }
       best = t;
     }
@@ -101,7 +101,8 @@ export function threeTools(g) {
     x = ((x + 1) / 2 - s.part[0]) / s.part[2] * 2 - 1; y = ((y + 1) / 2 - s.part[1]) / s.part[3] * 2 - 1;
     const { scene, camera } = s, unproject = (z) => { const p = at(camera.projectionMatrixInverse.elements, x, y, z); return at(camera.matrixWorld.elements, p[0], p[1], p[2]); };
     const near = unproject(-1), far = unproject(0.5), ray = sub(far, near), size = len(ray) || 1, dir = ray.map((v) => v / size), budget = { left: 900000 }, found = [];
-    scene.traverseVisible((o) => {
+    scene.traverseVisible((original) => {
+      const o = exact && g.deform && original.isMesh ? g.deform(original, s) : original;
       if (!(o.isMesh || o.isSprite) || !o.geometry?.attributes?.position || (o.layers && camera.layers && !o.layers.test(camera.layers))) return;
       if (materials(o).every((m) => m.visible === false || (m.transparent && m.opacity < 0.04) || m.colorWrite === false)) return;
       if (!o.geometry.boundingSphere) { try { o.geometry.computeBoundingSphere(); } catch { return; } }

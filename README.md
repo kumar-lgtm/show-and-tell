@@ -1,6 +1,6 @@
 # Show and tell
 
-**[Get Show and tell v0.4.0](https://github.com/kumar-lgtm/show-and-tell/releases/latest)** · [Installation](#install-show-and-tell) · [Annotation engine](docs/annotation-engine.md)
+**[Get Show and tell v0.5.0](https://github.com/kumar-lgtm/show-and-tell/releases/latest)** · [Installation](#install-show-and-tell) · [Annotation engine](docs/annotation-engine.md)
 
 Review rounds on your local dev server, with your coding agent. A reviewer points
 at the page and says, types or edits what should change. The agent gets notes
@@ -15,10 +15,11 @@ https://github.com/user-attachments/assets/0d701b98-2316-4212-ab39-d03d41027506
 
 [Watch on the web](https://www.braveenkumar.com/?project=show-and-tell#sandbox) · The demo uses the CLI and a local script to apply the changes between shots.
 
-**New in 0.4.0** · [Pause motion and pick a part](docs/annotation-engine.md#moving-and-embedded-projects)
-on a canvas. Pin a note to a shape, a named object in a custom renderer or a
-spot in an embedded preview. On lists that reuse rows, a stable record key
-keeps feedback with the right item. [Update your loader](#upgrading) to try it.
+**New in 0.5.0** · [Start a review with one command](#install-show-and-tell)
+on a static site or Vite project. Pick individual moving parts inside
+[supported Three.js meshes](docs/annotation-engine.md#automatic-picking-inside-merged-meshes)
+without adding a custom geometry hook. Press **C** to comment or **E** to
+edit text directly, even with the toolbar closed.
 
 Point, talk, type or edit text in place. Voice is local and free: speak a
 review while you click or box parts of the page, then edit a transcript whose
@@ -42,6 +43,20 @@ Download the [latest release](https://github.com/kumar-lgtm/show-and-tell/releas
 and extract the package or source ZIP. Use Node 22.5 or newer. The local demo includes
 the built toolbar. Run the CLI directly from this directory or point your
 project at this extracted source. Voice needs macOS or Linux.
+
+```bash
+node bin/show-and-tell.mjs setup /path/to/project
+```
+
+Open the printed URL. For a static site or a trusted Vite project with
+dependencies installed, this starts a local preview and adds the toolbar
+in memory. Stop it with Ctrl+C. Use `--check` to see the plan without
+loading project code. If you already run your own dev server, pass
+`--origin http://localhost:5173` to use the temporary loader flow.
+
+Three.js scenes are detected at runtime. You can pick individual parts
+of [supported merged meshes](docs/annotation-engine.md#automatic-picking-inside-merged-meshes)
+without editing the renderer.
 
 ```bash
 node bin/show-and-tell.mjs --help
@@ -270,9 +285,10 @@ The review workflow includes the following tools.
 - **One bar, four modes:** Comment (C, click anything), Talk (V, speak while
   you point), Edit text (E) and Tweak (T, when loaded). Hover or focus an
   icon for its name and shortcut. The active mode has a tomato outline.
-  Click the round button or press backquote to open Review. I opens the Inbox
-  and ? shows the keys. **More → Keyboard** changes or disables the launcher
-  and offers Classic shortcuts. Close Review to return keys to the project.
+  Press backquote (`` ` ``) to toggle the toolbar. **C** and **E** also start
+  their tools directly from the closed bar or **Use the page**. I opens the
+  Inbox and ? shows the keys. If your project uses these letters, turn off
+  quick shortcuts under **More → Keyboard**. Games keep their controls.
   [Interactive pages and playback](docs/interactive-review.md) covers earlier
   page listeners, frames and slide restoration. On phones the mode button opens
   a short sheet. Viewport, layout moves, pause, markers, notes as
@@ -739,7 +755,7 @@ or move to another slide. A pin follows the selected spot as the view changes.
 
 On a regular page the early loader observes Three.js WebGL renderers. Give
 meshes descriptive names and stable IDs to help notes survive reloads.
-For merged meshes, shader animation, same-origin frames and custom draw loops,
+For shader animation, same-origin frames and custom draw loops,
 see [setting up 3D targets](docs/annotation-engine.md#threejs-targets).
 Games can still use `--game` for a full simulation stop.
 
@@ -1016,6 +1032,13 @@ The [engine guide](docs/annotation-engine.md) explains the compatibility
 checks and release criteria.
 
 ## Upgrading
+
+**From v0.4.x** · Update your checkout or replace the extracted package.
+Keep your project name and store. Restart the review and dev servers and
+reload open pages. Your existing loader still works. To switch to in-memory
+setup on a page with an installed loader, first remove that loader with
+`show-and-tell install path/to/my-app --remove`, then run
+`show-and-tell setup path/to/my-app --name your-existing-project-name`.
 
 **From v0.2.x or v0.3.x** · Update your checkout or replace the extracted package.
 Keep your project name and store. For a page with an injected loader,

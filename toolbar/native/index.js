@@ -207,6 +207,10 @@ export function createNative({ endpoint, belongs = () => true, contextFor, copy 
     if (!on) { picker.cancel(); picker.clear(); }
   }
   flow.on((s, was) => {
+    if (was.open && !s.open) {
+      if (window.__SAT_EDIT__?.active) window.__SAT_EDIT__.toggle(false);
+      if (window.__SAT_TWEAK__?.active) window.__SAT_TWEAK__.toggle(false);
+    }
     if ((s.paused && s.open) !== (was.paused && was.open)) pause(s.paused && s.open);
     if (s.composing && !was.composing) picker.clear();
     if (s.arranging !== was.arranging) {

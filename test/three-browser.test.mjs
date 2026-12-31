@@ -28,6 +28,21 @@ back.position.z = -1; back.name='Back'; scene.add(back);
 const transparent = new THREE.Mesh(geo,new THREE.MeshBasicMaterial({transparent:true,opacity:0}));
 transparent.position.z = 1; scene.add(transparent);
 window.demo = {scene, camera, mesh, group, copies, steps:0};
+if (location.pathname==='/merged') {
+  scene.clear();
+  const geometry = new THREE.BufferGeometry();
+  const data = new THREE.PlaneGeometry(.8,.8).toNonIndexed().attributes.position.array;
+  geometry.setAttribute('position',new THREE.Float32BufferAttribute([...data,...data],3));
+  geometry.setAttribute('partId',new THREE.Float32BufferAttribute([1,1,1,1,1,1,2,2,2,2,2,2],1));
+  const material=new THREE.ShaderMaterial({
+    vertexShader:'attribute float partId;uniform float shift;void main(){vec3 p=position;p.x+=partId==1.?-1.:1.;p.y+=shift;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}',
+    fragmentShader:'void main(){gl_FragColor=vec4(1.);}',
+    uniforms:{shift:{value:0}},
+  });
+  demo.parts = new THREE.Mesh(geometry,material);
+  demo.parts.name='Panels';
+  scene.add(demo.parts);
+}
 const second = camera.clone();
 demo.second = second;
 renderer.setAnimationLoop(()=>{
@@ -208,5 +223,33 @@ test('Three.js in Comment', {skip: !process.env.SHOW_AND_TELL_BROWSER_TESTS, tim
   await pinAt('Right',450);
   await pinAt('Left',150);
   await split.close();
+  // Both panels have identical rest geometry. Only the vertex shader and
+  // part IDs distinguish them. The page supplies no review integration.
+  const merged=await visit(false,'/merged');
+  const ids=[];
+  for (const [x,i] of [[200,1],[400,2]]) {
+    await merged.mouse.click(x,200);
+    assert.equal(await merged.locator('.sat-what').innerText(),'3D · Part '+i);
+    const n=await saved(merged,'Panel '+i);
+    assert.equal(n.three.kind,'part');
+    assert.deepEqual(n.three.names,['Panels','Part '+i]);
+    assert.equal(n.three.weights.length,3);
+    ids.push(n.three.id);
+  }
+  assert.notEqual(ids[0],ids[1]);
+  const locations=y=>merged.waitForFunction(y=>{
+    const pins=[...document.querySelectorAll('.sat-marker:not([hidden])')];
+    const boxes=pins.map(e=>e.getBoundingClientRect()).sort((a,b)=>a.x-b.x);
+    return boxes.length===2 && boxes.every((r,i)=>Math.hypot(r.x+r.width/2-200*(i+1),r.y+r.height/2-y)<2);
+  },y);
+  await locations(200);
+  await merged.evaluate(()=>{demo.parts.material.uniforms.shift.value=.5;});
+  await locations(150);
+  await merged.reload();
+  await merged.waitForFunction(()=>window.demo?.steps>2);
+  if(!await merged.locator('.sat-shell.expanded').count()) await merged.getByRole('button',{name:'Open review toolbar'}).click();
+  await locations(200);
+  assert.equal(await merged.evaluate(()=>demo.scene.children.length),1);
+  await merged.close();
   assert.deepEqual(errors,[]);
 });

@@ -83,10 +83,38 @@ drawer.userData.source = 'src/furniture.js:42'
   holes and occluded surfaces. Point clouds, lines, sprites, large scenes
   beyond the picking budget and other engines may only give a canvas point.
 
+### Automatic picking inside merged meshes
+
+Run `show-and-tell setup /path/to/project`, open **Comment** and point at a
+moving part. Look for a part name above the outline. Use the title on the
+draft to move up to the mesh or canvas. With an HTML or Vite preview started
+by setup, same-origin frames served by that preview get their own observers
+and share the parent's toolbar.
+
+For a non-indexed Three.js `ShaderMaterial`, the picker looks for consecutive
+triangles with a shared pivot or part ID. Examples include `aPivot`, `aPiv`
+and `partId`. It runs the vertex shader in a separate WebGL2 context and
+casts against the resulting positions. A saved part pin keeps its triangle
+and the location within it. The picker samples those three vertices again
+as the shape moves. A change to the part's geometry can invalidate the pin.
+
+Labels are best effort. Matching named corners can identify cards. A complete
+staggered 10/9/7 key layout is interpreted as QWERTY. A textured strip can
+be labeled as a sheet. Other pieces get numbers. Use a named picking scene
+for different keyboard layouts or when the exact names matter.
+
+The automatic path is bounded to 200,000 vertices and 2,048 runs. It works
+with float positions and simple vertex inputs. Shader includes, custom
+defines, texture-driven vertex motion, instancing and indexed batches need
+other picking paths. A fragment shader can also discard part of a triangle.
+If the vertex pass is unavailable, ordinary mesh or canvas selection remains
+available. An explicit `showAndTellThree` hook takes priority. The drawing
+observer opt-out below also disables automatic batch picking.
+
 ### Custom geometry and cameras
 
-CPU geometry can differ from what a vertex shader displays. To split a
-merged mesh into pieces, supply a lightweight picking scene of named meshes.
+When the automatic picker cannot distinguish the parts of a merged mesh,
+supply a lightweight picking scene of named meshes.
 Use the same camera, place each mesh where its visible counterpart is this
 frame, and keep its identity stable. The callback runs during picking and
 while showing pins. Reuse the scene and meshes. Do not call render inside it.
@@ -123,7 +151,7 @@ continues to use the [playback controls](films-and-games.md).
 | --- | --- | --- |
 | Canvas 2D | Picks simple filled rectangles, circles, ellipses and drawn images. A unique drawing type and colour let a pin follow a moving shape. | Use named parts for repeated sprites, paths, compositing, clipped or rotated artwork. |
 | WebGL, WebGPU or a custom renderer | A canvas remains selectable by point or region. Common draw loops pause while you comment. | Supply projected parts to identify objects without a Three.js scene. |
-| Three.js and React Three Fiber | Watches the renderer and follows ordinary meshes. | For a merged or displaced mesh use a [picking scene](#custom-geometry-and-cameras) or projected parts. Give rebuilt objects stable IDs. |
+| Three.js and React Three Fiber | Follows ordinary meshes and [supported shader batches](#automatic-picking-inside-merged-meshes). | For other merged or displaced meshes use a [picking scene](#custom-geometry-and-cameras) or projected parts. Give rebuilt objects stable IDs. |
 | GSAP and Lenis | Discovers global instances and respects existing pauses. | Register module-local instances below. Supply a [timeline](films-and-games.md) to seek to an exact time. |
 | Closed components and embedded pages | Select a location on an isolated frame or a closed custom-element host. Same-origin previews support deeper picking. | Expose selected parts on the host, or run the toolbar in the embedded project itself. |
 | Virtualized lists | Tracks elements by a stable record attribute, even below a recycled button ID. Hides the pin when that record is absent. | Provide a record key when the framework only renders a pool position. |

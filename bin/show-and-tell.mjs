@@ -13,11 +13,12 @@
 //   show-and-tell copy     --src <dir> [--all] [--json] [--file <rel>]   every piece of copy in the source, by file and owner
 //   show-and-tell share    --origin <dev server origin> --name <project> [--port 55940] [--tunnel] [--key <token>]
 const [cmd, ...rest] = process.argv.slice(2);
-const commands = { studio: './studio.mjs', start: './start.mjs', open: './open.mjs', demo: './demo.mjs', serve: './serve.mjs', install: './install.mjs', feedback: './feedback.mjs', mcp: './mcp.mjs', share: './share.mjs', servers: './servers.mjs', copy: './copy.mjs', revision: './revision.mjs', direction: './direction.mjs', compare: './compare.mjs' };
+const commands = { setup: './setup.mjs', studio: './studio.mjs', start: './start.mjs', open: './open.mjs', demo: './demo.mjs', serve: './serve.mjs', install: './install.mjs', feedback: './feedback.mjs', mcp: './mcp.mjs', share: './share.mjs', servers: './servers.mjs', copy: './copy.mjs', revision: './revision.mjs', direction: './direction.mjs', compare: './compare.mjs' };
 const help = !cmd || cmd === '--help' || cmd === '-h' || cmd === 'help';
 if (!commands[cmd]) {
   (help ? console.log : console.error)(`usage: show-and-tell <${Object.keys(commands).join('|')}> …
 
+  setup     automatically review a local Vite project or static page, or connect with --origin
   studio    select, direct, compare and approve visual revisions on a local Git project
   compare   write an offline page to compare two films or pictures to stdout
   direction project decisions, inbox, budgets and usage

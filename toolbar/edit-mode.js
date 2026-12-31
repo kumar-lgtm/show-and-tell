@@ -27,7 +27,7 @@ import { pageKey } from "./page-key.js";
  */
 
 import { markChrome } from "./ui.js";
-import { selectorOf, nthOf } from "./selector.js";
+import { selectorOf, nthOf, onPage, watchFrames, SCOPE } from "./selector.js";
 import { describePlace, findPlace, placeChanged, sameBlock } from "./edit-identity.js";
 import { editKey, pressable } from "./edit-keys.js";
 import { reviewerName, ownsNote } from "./reviewer.js";
@@ -371,6 +371,9 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
     // saved on the whole row before rows split: keep that one editable as it was.
     return !(isRowOfPieces(node) && get(NS + baseOf(node)) == null);
   }
+  // A frame shares the review, but an identical headline in its parent must
+  // never inherit a draft. Keep existing top-level draft IDs unchanged.
+  const framePath = (node) => node.ownerDocument === document ? "" : selectorOf(node).split(SCOPE).slice(0, -1).join(SCOPE);
   const baseOf = (node) => `${hashText(scope)}-${scopeOf(node)}-${hashText(collapse(node.textContent))}`;
 
   function tag(id, node) {
@@ -429,13 +432,14 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
   /** Where a stored draft goes: `node` when that is certain, and the elements it could be. */
   function locateDraft(id, rec) {
     if (rec.place && typeof rec.from === "string") {
-      return findPlace(rec.place, saying(rec.from), source, { last: homes.get(id)?.deref(), untouched: !seen.has(id) });
+      const frame = (rec.place.at?.path || "").split(SCOPE).slice(0, -1).join(SCOPE);
+      return findPlace(rec.place, saying(rec.from).filter(n => framePath(n) === frame), source, { last: homes.get(id)?.deref(), untouched: !seen.has(id) });
     }
     // Saved before drafts kept their place: only its words and landmark, so only a sole match will do.
     const base = id.replace(/~\d+$/, "");
     const options = [];
     for (const list of typeof rec.from === "string" ? [bySource.get(rec.from) || []] : bySource.values()) {
-      for (const n of list) if (`${hashText(scope)}-${scopeOf(n)}-${hashText(source(n))}` === base) options.push(n);
+      for (const n of list) if (n.ownerDocument === document && `${hashText(scope)}-${scopeOf(n)}-${hashText(source(n))}` === base) options.push(n);
     }
     return { node: options.length === 1 && base === id ? options[0] : null, options };
   }
@@ -449,18 +453,21 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
 
   /** Walk the whole page. When a mode opens or the page is new; never for a change on it. */
   function scan() {
+    pruneFrames();
     clearQueue();
-    for (const [id, node] of [...nodes]) if (node.isConnected) relabelled(node); else forget(id, { restore: true });
+    for (const [id, node] of [...nodes]) if (onPage(node)) relabelled(node); else forget(id, { restore: true });
     clearQueue(); // the walk below covers what that let go of
     const fresh = new Set();
-    for (const node of document.body.querySelectorAll("*")) if (qualifies(node, fresh)) fresh.add(node);
+    for (const doc of documents) {
+      for (const node of doc.body.querySelectorAll("*")) if (qualifies(node, fresh)) fresh.add(node);
+    }
     complete = true;
     return settle(fresh);
   }
 
   /** The page changed the words of an element we know. Returns true when a draft may have to move. */
   function relabelled(node) {
-    const id = tagged(node), here = document.activeElement;
+    const id = tagged(node), here = node.ownerDocument.activeElement;
     if (here === node || node.contains(here)) return false; // the reviewer is typing
     // Filled with blocks since ("Loading…", then the app): its pieces are the lines now.
     if ([...node.children].some((c) => !INLINE_OK.has(c.tagName))) { forget(id); queue.roots.add(node); return true; }
@@ -505,7 +512,7 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
       const gone = queue.gone, drafted = stored().filter((id) => nodes.has(id));
       let again = gone > 0;
       for (const target of queue.touched) {
-        if (!target.isConnected) continue;
+        if (!onPage(target)) continue;
         const known = target.closest("[data-sk-edit]");
         if (known && tagged(known)) { if (relabelled(known)) again = true; continue; }
         // Text arriving in <p><span></span></p> makes the paragraph the line.
@@ -515,7 +522,7 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
       }
       if (leftItsItem(changed)) again = true;
       for (const root of queue.roots) {
-        if (!root.isConnected) continue;
+        if (!onPage(root)) continue;
         let inside = false;
         for (let p = root.parentElement; p && !inside; p = p.parentElement) inside = queue.roots.has(p);
         if (inside) continue; // its ancestor's walk covers it
@@ -532,6 +539,7 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
     for (const r of records) {
       const target = r.target.nodeType === 1 ? r.target : r.target.parentElement;
       if (!target || target.closest(SKIP_ZONE)) continue;
+      if (documents.size > 1 && r.removedNodes.length && [...documents].some(doc => doc !== document && !onPage(doc.body))) complete = false;
       queue.touched.add(target);
       for (const n of r.addedNodes) if (n.nodeType === 1) queue.roots.add(n);
       for (const n of r.removedNodes) if (n.nodeType === 1 && !n.isConnected) queue.gone += forgetGone(n);
@@ -637,7 +645,7 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
     const at = playhead(node), text = source(node);
     let seenAs;
     try { seenAs = context?.({ edit: { from: text }, elementPath: selectorOf(node) }, node); } catch { /* never in the way of typing */ }
-    return { ...(at ? { playhead: at } : {}), place: describePlace(node, saying(text), source), ...(seenAs ? { context: seenAs } : {}) };
+    return { ...(at ? { playhead: at } : {}), place: describePlace(node, saying(text).filter(n => n.ownerDocument === node.ownerDocument), source), ...(seenAs ? { context: seenAs } : {}) };
   }
 
   // Signed drafts belong to this reviewer. Older unsigned drafts use their
@@ -917,7 +925,7 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
     // after a first comment. Asking here put the cursor in the name field the
     // moment the mode opened, so the next N, V or D was typed into it.
     if (active) { scan(); attach(); }
-    document.body.classList.toggle("sk-editing", active);
+    for (const doc of documents) doc.body.classList.toggle("sk-editing", active);
     for (const node of nodes.values()) {
       if (active) node.setAttribute("contenteditable", "true"); else node.removeAttribute("contenteditable");
       node.spellcheck = false;
@@ -933,29 +941,35 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
   function attach() {
     if (controlsAttached) return;
     controlsAttached = true;
+    for (const doc of documents) attachTo(doc);
+  }
+  function attachTo(doc) {
     // The one accent, #FF5436, at the alphas the indigo had (UX review 4, N8).
     // Keep the highlight instantaneous. A transition on the edited node
     // becomes part of getAnimations() and cannot replay on a clean page.
-    const style = document.createElement("style");
+    const style = doc.createElement("style");
     style.textContent = `
-      body.sk-editing [data-sk-edit] { border-radius: 5px; cursor: text;
+      body.sk-editing [data-sk-edit] { border-radius: 5px; cursor: text; user-select: text; -webkit-user-select: text;
         box-shadow: 0 0 0 1px rgba(255,84,54,.28); }
       body.sk-editing [data-sk-edit]:hover { background: rgba(255,84,54,.07); }
       body.sk-editing [data-sk-edit]:focus { outline: none; background: rgba(255,84,54,.08);
         box-shadow: 0 0 0 2px rgba(255,84,54,.9); }`;
-    document.head.appendChild(style);
+    doc.head.appendChild(style);
 
-    // The review toolbar registers capture-phase click handlers on document
-    // and treats [contenteditable] as annotatable, so with both live one click
-    // both opens a comment and drops a caret. Capture order is window →
-    // document, so stopping it here wins. stopPropagation, not preventDefault:
-    // the browser's own default still places the caret, so typing behaves.
-    for (const type of ["mousedown", "click"]) {
-      window.addEventListener(type, (e) => {
-        if (!active) return;
-        const t = e.target;
-        if (t && t.closest && t.closest("[data-sk-edit]")) { e.stopPropagation(); if (type === "click" && t.closest("a,button")) e.preventDefault(); }
-      }, true);
+    // A deck can advance on pointerdown, before the caret or click exists.
+    // Leave native selection, focus, scrolling and touch editing intact, but
+    // don't deliver the editing gesture to the stage behind the text.
+    const block = (e) => {
+      if (!active || !e.isTrusted || e.button > 0) return;
+      const t = e.composedPath()[0];
+      if (!t?.closest || e.composedPath().some(n => n?.matches?.(SKIP_ZONE + ",[data-feedback-toolbar],[data-review-interactive]"))) return;
+      const line = t.closest("[data-sk-edit]");
+      if (!line && (!integrated || t.closest("input,select,textarea,[contenteditable=true]"))) return;
+      e.stopPropagation();
+      if (e.type === "click" && (!line || t.closest("a,button,summary,label"))) e.preventDefault();
+    };
+    for (const type of ["pointerdown", "pointerup", "touchstart", "touchend", "mousedown", "mouseup", "click", "dblclick"]) {
+      doc.defaultView.addEventListener(type, block, { capture: true, passive: type.startsWith("touch") });
     }
   }
 
@@ -973,7 +987,7 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
     e.preventDefault();
     if (act === "commit") { node.blur(); return; }
     begin(node);
-    try { document.execCommand("insertText", false, " "); } catch { /* older engines */ }
+    try { node.ownerDocument.execCommand("insertText", false, " "); } catch { /* older engines */ }
   }
   function listen(node) {
     if (attached.has(node)) return;
@@ -983,6 +997,11 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
     // its own controls ("Re-render 0" → "1") focusing a button and clicking
     // away stored the app's change as the reviewer's edit.
     let typed = false;
+    // A host may have its own inline editor. Bubbling focusout can make it
+    // commit a review draft into the live deck and re-render unrelated rows.
+    for (const type of ["beforeinput", "input", "focusout", "paste"]) {
+      node.addEventListener(type, e => { if (active && tagged(node)) e.stopPropagation(); });
+    }
     node.addEventListener("beforeinput", () => { if (active) begin(node); });
     node.addEventListener("input", () => { if (!active) return; typed = true; save(node); });
     // Every keystroke is saved already. While it had focus the page may have
@@ -997,7 +1016,7 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
       e.preventDefault();
       const t = (e.clipboardData || window.clipboardData).getData("text/plain");
       if (active) begin(node); // execCommand fires no beforeinput
-      try { document.execCommand("insertText", false, t); } catch { /* older engines */ }
+      try { node.ownerDocument.execCommand("insertText", false, t); } catch { /* older engines */ }
     });
   }
 
@@ -1025,9 +1044,31 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
     const run = () => { rescanQueued = false; catchUp(false); };
     if (active) requestAnimationFrame(run); else setTimeout(run, 250);
   }
-  observer.observe(document.body, { childList: true, subtree: true, characterData: true,
+  const documents = new Set([document]);
+  const observe = (doc) => observer.observe(doc.body, { childList: true, subtree: true, characterData: true,
     attributeFilter: ['id', 'data-anchor', 'data-id', 'data-key', 'data-item', 'data-item-id',
       'data-row-id', 'data-record-id', 'data-slug', 'data-sku', 'data-testid', 'data-test', 'data-cy'] });
+  observe(document);
+  function pruneFrames() {
+    let removed = false;
+    for (const doc of documents) if (doc !== document && !onPage(doc.body)) {
+      documents.delete(doc); removed = true;
+    }
+    if (removed) {
+      observer.disconnect();
+      for (const doc of documents) observe(doc);
+    }
+  }
+  // Only pages sharing this setup's loader join its inline editor. Independent
+  // embeds and the viewport simulator can have their own editing sessions.
+  if (window.__SAT_SETUP__) watchFrames(doc => {
+    if (!doc.body || !doc.defaultView?.__SAT_SETUP__ || doc.defaultView.__SAT_EDIT__ || documents.has(doc)) return;
+    documents.add(doc); observe(doc);
+    if (controlsAttached) attachTo(doc);
+    if (active) doc.body.classList.add("sk-editing");
+    complete = false;
+    if (shouldScan()) follow();
+  });
   // Show the launcher immediately. Building it lazily on first toggle is what
   // made the feature invisible: there was nothing to click to cause the toggle.
   ui = integrated ? null : buildUi();
@@ -1150,13 +1191,15 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
     stopPicking?.(false);
     return new Promise((resolve) => {
       const swallow = (e) => { if (e.target?.closest?.(`${SKIP_ZONE}, [data-feedback-toolbar]`)) return false; e.preventDefault(); e.stopImmediatePropagation(); return true; };
+      const views = [...documents].map(doc => doc.defaultView).filter(Boolean);
       const done = (ok) => {
-        for (const [type, fn] of [["mousedown", swallow], ["click", click], ["keydown", key]]) window.removeEventListener(type, fn, true);
+        for (const view of views) for (const [type, fn] of events) view.removeEventListener(type, fn, true);
         stopPicking = null; resolve(ok);
       };
       const click = (e) => { if (swallow(e)) done(place(id, e.target)); };
       const key = (e) => { if (e.key !== "Escape") return; e.preventDefault(); e.stopImmediatePropagation(); done(null); };
-      for (const [type, fn] of [["mousedown", swallow], ["click", click], ["keydown", key]]) window.addEventListener(type, fn, true);
+      const events = [["mousedown", swallow], ["click", click], ["keydown", key]];
+      for (const view of views) for (const [type, fn] of events) view.addEventListener(type, fn, true);
       stopPicking = done;
     });
   }
@@ -1201,5 +1244,6 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
     }
     return dropped;
   }
-  return { toggle, commit, pendingEdits, clearCommitted, reject, withdrawDraft, revise, draftText, setSession, reconcile, candidates, place, reselect, handleKey, get active() { return active; }, rescan: () => { scan(); attach(); } };
+  return { toggle, commit, pendingEdits, clearCommitted, reject, withdrawDraft, revise, draftText, setSession, reconcile, candidates, place, reselect, handleKey,
+    get cancelPlacement() { return stopPicking; }, get active() { return active; }, rescan: () => { scan(); attach(); } };
 }
