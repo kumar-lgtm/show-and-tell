@@ -166,9 +166,14 @@ test('the native toolbar', { skip: !process.env.SHOW_AND_TELL_BROWSER_TESTS, tim
     await note(p, p.locator('x-card button'), 'In a component');
     assert.match((await saved(s, 'In a component')).elementPath, /x-card >>> .*button$/);
     await note(p, p.locator('#pin'), 'Move this left');
-    assert.equal((await saved(s, 'Move this left')).isFixed, true);
+    const fixed = await saved(s, 'Move this left');
+    assert.equal(fixed.isFixed, true);
+    // Server persistence can finish before the browser replaces its temporary
+    // marker. Measure the saved pin, never a handle detached during that swap.
+    const marker = p.locator(`.sat-markers[data-pinned] .sat-marker[data-kit-note="${fixed.id}"]`);
+    await marker.waitFor({ state: 'visible' });
     await p.evaluate(() => scrollTo(0, 500));
-    const pin = await at(p.locator('#pin')), m = await at(p.locator('.sat-markers[data-pinned] .sat-marker'));
+    const pin = await at(p.locator('#pin')), m = await at(marker);
     assert.ok(Math.abs(m.y + 11 - pin.y) < 24, 'its marker stays with it');
     await p.context().close();
   });
