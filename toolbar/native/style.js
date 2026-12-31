@@ -9,7 +9,7 @@
 import { INK, PAPER, CHALK, RAISED, ACCENT, ON_ACCENT, ACCENT_TINT, ACCENT_INK, FOCUS, FONT, CHALK_RGB, INK_RGB, ACCENT_RGB, DANGER_TINT, DANGER_INK } from '../brand.js';
 
 // Page content under markers, markers under the bar, the comment box over all three.
-export const LEVEL = { outline: 99996, markers: 99998, bar: 100000, note: 100001 };
+export const LEVEL = { outline: 2147483632, markers: 2147483634, bar: 2147483636, note: 2147483637 };
 
 export const css = `
 #sat-root { --sat-bg: ${INK}; --sat-raised: ${RAISED}; --sat-text: ${CHALK}; --sat-soft: rgba(${CHALK_RGB},.74); --sat-line: rgba(${CHALK_RGB},.16); --sat-over: rgba(${CHALK_RGB},.1); --sat-ring: ${FOCUS}; --sat-danger: ${DANGER_TINT}; --sat-link: ${ACCENT_TINT}; }
@@ -56,6 +56,9 @@ export const css = `
 
 /* ---- what is being pointed at ---- */
 .sat-outlines { position: fixed; inset: 0; z-index: ${LEVEL.outline}; pointer-events: none; overflow: hidden; }
+#sat-root .sat-object-outline { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; pointer-events: none; }
+#sat-root .sat-object-outline polygon { stroke: ${ACCENT}; stroke-width: 2px; fill: rgba(${ACCENT_RGB},.055); stroke-linejoin: round; pointer-events: none; }
+#sat-root .sat-object-outline[data-kind=preview] polygon { stroke-dasharray: 5 3; }
 .sat-outline { position: absolute; box-sizing: border-box; border: 2px solid ${ACCENT}; border-radius: 4px; }
 .sat-outline[data-kind=hover] { background: rgba(${ACCENT_RGB},.07); border-width: 1.5px; }
 .sat-outline[data-kind=words] { border: 0; border-radius: 2px; background: rgba(${ACCENT_RGB},.3); }
@@ -83,6 +86,18 @@ html[data-sk-picture] .sat-outline[data-kind=hover] { background: transparent; b
 #sat-root .sat-note { position: fixed; z-index: ${LEVEL.note}; box-sizing: border-box; width: 312px; max-width: calc(100vw - 24px); max-height: calc(100dvh - 24px); overflow: auto; padding: 10px; border-radius: 16px; background: var(--sat-bg); color: var(--sat-text); font: 400 13px/1.45 ${FONT}; text-align: left; }
 #sat-root .sat-about { display: flex; align-items: center; gap: 4px; min-height: 28px; margin: 0 0 6px; }
 #sat-root .sat-what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sat-soft); font: 500 12px/1.4 ${FONT}; }
+#sat-root .sat-pick { flex: 0 1 auto; display: flex; align-items: center; gap: 2px; min-width: 0; min-height: 28px; margin: 0 auto 0 -6px; padding: 0 4px 0 6px; border: 0; border-radius: 8px; background: transparent; color: var(--sat-soft); text-align: left; cursor: pointer; }
+#sat-root .sat-pick:hover, #sat-root .sat-pick[aria-expanded=true] { background: var(--sat-over); color: var(--sat-text); }
+#sat-root .sat-pick .sat-what { flex: 0 1 auto; color: inherit; }
+#sat-root .sat-chevron { display: grid; flex: none; }
+#sat-root .sat-pick[aria-expanded=true] .sat-chevron { transform: rotate(180deg); }
+#sat-root .sat-pick:focus-visible, #sat-root .sat-layer:focus-visible { outline: 2px solid var(--sat-ring); outline-offset: -2px; }
+#sat-root .sat-layers { margin: 0 0 6px; padding: 2px; max-height: min(184px, 34dvh); overflow: auto; overscroll-behavior: contain; border-radius: 10px; background: var(--sat-raised); }
+#sat-root .sat-layer { display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: 100%; min-height: 30px; margin: 0; padding: 4px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--sat-text); font: 500 12px/1.4 ${FONT}; text-align: left; cursor: pointer; }
+#sat-root .sat-layer:focus { background: var(--sat-over); }
+#sat-root .sat-layer[aria-selected=true] { color: var(--sat-link); font-weight: 600; }
+#sat-root .sat-layer span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#sat-root .sat-layer small { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sat-soft); font: 400 12px/1.4 ${FONT}; }
 #sat-root .sat-steps { display: flex; flex: none; gap: 2px; }
 #sat-root .sat-step { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; margin: 0; border: 0; border-radius: 8px; background: var(--sat-raised); color: var(--sat-text); cursor: pointer; }
 #sat-root .sat-step:hover { background: var(--sat-over); }
@@ -103,6 +118,7 @@ html[data-sk-picture] .sat-outline[data-kind=hover] { background: transparent; b
 @media (pointer: coarse) {
   .sat-btn, #sat-root .sat-step { width: 44px; height: 44px; }
   .sat-shell[role=button] { width: 44px; height: 44px; }
+  #sat-root .sat-pick, #sat-root .sat-layer { min-height: 44px; }
   #sat-root .sat-choice label, #sat-root .sat-check, #sat-root .sat-actions button { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) { .sat-tool:hover .sat-tip { transition: none; } }

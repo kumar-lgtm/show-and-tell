@@ -6,6 +6,7 @@
 // No Node imports here on purpose: the React component pulls this file into a
 // Next.js bundle.
 
+import { threeObserverScript } from './three-observe.js';
 import { keyGuardScript } from './key-guard.js';
 import { holdGameScript } from './game-hold.js';
 
@@ -70,6 +71,6 @@ export function loaderGate({ port = DEFAULT_PORT, storybook = false, hint, name,
   // per story view) unless a check asks for it with ?show-and-tell=1.
   const notUnderTest = storybook ? '&&(!navigator.webdriver||location.search.indexOf("show-and-tell=1")>=0)' : '';
   // The sidecar script loads asynchronously. Reserve the capture position now.
-  const guards = `${game === true ? holdGameScript() : ''}${keyGuardScript()}`;
+  const guards = `${game === true ? holdGameScript() : ''}${keyGuardScript()}${threeObserverScript()}`;
   return `if(["localhost","127.0.0.1"].indexOf(location.hostname)>=0${notUnderTest}){${guards}var s=document.createElement("script");s.src=${literal(loaderUrl(port, name))};${offline}document.head.appendChild(s);}`;
 }

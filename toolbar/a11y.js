@@ -4,7 +4,7 @@
  * keyboard.js returns focus to the element that had it before the review.
  */
 import { focusLost, holdFocus, modeButton } from "./ui.js";
-import { arrive, changed, launchKeys, leave } from "./keyboard.js";
+import { arrive, changed, launchKeys, leave, returnToPage } from "./keyboard.js";
 import { closeNote } from "./note-draft.js";
 
 const SHELL = '[data-sat-toolbar] .sat-shell';
@@ -161,5 +161,6 @@ export function installToolbarKeys() {
 const inPopup = (e) => e.composedPath().some((n) => n instanceof Element && n.matches("[data-annotation-popup]"));
 /** Once the comment popup has animated out, focus the current mode. */
 function returnFromPopup() {
+  if (window.__SAT_NATIVE__?.usingPage) { setTimeout(returnToPage, 0); return; }
   holdFocus(() => firstControl(), { ms: 1500, when: () => !document.querySelector("[data-annotation-popup]") });
 }

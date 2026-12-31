@@ -60,11 +60,14 @@ jobs:
           "$pw/node_modules/.bin/playwright" install --with-deps chromium
           export SHOW_AND_TELL_PLAYWRIGHT="$pw/node_modules/playwright"
           if [ "$BROWSER_GROUP" = webgl ]; then
-            node --test --no-warnings test/game-browser.test.mjs
+            node --test --no-warnings --test-concurrency=1 test/game-browser.test.mjs test/three-browser.test.mjs
           else
             files=()
             for file in test/*browser.test.mjs; do
-              if [ "$file" != test/game-browser.test.mjs ]; then files+=("$file"); fi
+              case "$file" in
+                test/game-browser.test.mjs|test/three-browser.test.mjs) continue ;;
+              esac
+              files+=("$file")
             done
             node --test --no-warnings --test-concurrency=1 --test-shard="$BROWSER_GROUP" "${files[@]}"
           fi

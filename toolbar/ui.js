@@ -936,7 +936,7 @@ function noteEntries() {
   const out = [];
   for (const el of document.querySelectorAll('[data-sat-root] [data-kit-note]')) {
     const a = notes.get(el.getAttribute('data-kit-note'));
-    if (!a || a.isFixed) continue;
+    if (!a || a.isFixed || a.three) continue;
     // A note with no place on the page (an All text edit names a line in the
     // source) and no element to follow has nowhere to sit: it used to be drawn
     // half off the top-left corner, where a keyboard comment then landed on it.
@@ -956,7 +956,7 @@ if (typeof window !== 'undefined' && typeof document?.addEventListener === 'func
   installChromeCSS();
   markerLayer('notes', noteEntries);
   window.__SAT_MARKER_AT__ = (a) => {
-    if (!a?.id || a.isFixed) return null;
+    if (!a?.id || a.isFixed || a.three) return null;
     notes.set(a.id, a);
     scheduleMarkers();
     const s = markerSpots.get('note:' + a.id);

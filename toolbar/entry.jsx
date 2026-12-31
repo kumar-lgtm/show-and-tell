@@ -23,6 +23,7 @@ import { installBox } from "./box.js";
 import { createConnection } from "./connection.js";
 import { createVoice } from "./voice.js";
 import { installPopupStyle } from "./popup-style.js";
+import { keepChromeAvailable } from "./chrome-availability.js";
 import { createAgentWork } from "./agent-work.js";
 import { createCheck } from "./check.js";
 import { installReplay } from "./replay.js";
@@ -73,6 +74,8 @@ function mount() {
   installReviewerGlobals(absoluteEndpoint(CONFIG.endpoint));
   installBox();
   if (document.getElementById("sat-root")) return;
+  // Before any host of ours is added: a page can make them inert with the rest (chrome-availability.js).
+  keepChromeAvailable();
   watchRoutes();
   // The bar first: every layer below reads its theme from it, and it is there to
   // comment with when the review server is not.
@@ -114,10 +117,10 @@ function mountNative() {
     webhookUrl: CONFIG.webhookUrl || undefined,
     // What is set here is stored: the same object is sent next. The comment box
     // is still open, which is how the film and game layers know their moment.
-    onAdd: (note) => {
+    onAdd: (note, selection) => {
       note.viewport ||= viewport();
       if (captureContext) note.reviewContext ||= captureContext(note);
-      Object.assign(note, takePoint());
+      Object.assign(note, takePoint(selection));
       gameNote(note);
       const at = note.playhead ? null : pointedPlayhead(note);
       if (at) note.playhead = at;

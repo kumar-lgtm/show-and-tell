@@ -3,13 +3,14 @@
  *
  * Where one goes is ui.js's to say, with the agent's markers in the same count,
  * so the two never cover each other or a line of text. It finds these by
- * `data-kit-note`. A note pinned to the window (a header, a floating button) it
- * leaves to us.
+ * `data-kit-note`. A note pinned to the window (a header, a floating button, a
+ * full-screen frame) it leaves to us.
  */
 import { h } from './dom.js';
 import { noteHints, pickTarget } from '../../server/target.js';
-import { noteElement, onScreen } from '../ui.js';
-import { pageRect } from '../selector.js';
+import { MARKER, TOUCH, noteElement, onScreen } from '../ui.js';
+import { hasThree, threeFrame, threePlace } from '../three.js';
+import { onPage, pageRect } from '../selector.js';
 
 const placed = (n) => Number.isFinite(Number(n.x)) && Number.isFinite(Number(n.y)) && (Number(n.x) !== 0 || Number(n.y) !== 0);
 /** Has it anywhere to sit? General voice notes and All text edits do not: they live in the inbox. */
@@ -17,6 +18,34 @@ export const hasPlace = (n) => placed(n) || !!(n.elementPath || n.selector);
 /** Which note is waiting on somebody, in one word, or ''. */
 export const stateOf = (n) => (n.refused ? 'refused' : n.unsent ? 'unsent' : n.replies?.at?.(-1)?.from === 'agent' ? 'question' : '');
 const SAY = { refused: 'Not saved. Open it to try again.', unsent: 'Not saved yet.', question: 'The agent has a question.' };
+
+/**
+ * The free place nearest to `at` for a pinned marker, in window pixels: inside
+ * `view`, and `room` clear of every one in `taken`. Unlike ui.js's markerSpot,
+ * which only steps right, it turns back at an edge, as a window cannot scroll
+ * to what is past it.
+ */
+export function pinnedSpot(at, taken, view, room) {
+  const edge = room / 2, within = (v, size) => Math.max(edge, Math.min(Math.round(v), size - edge));
+  const x = within(at.x, view.width), y = within(at.y, view.height);
+  const free = (p) => p.x === within(p.x, view.width) && p.y === within(p.y, view.height) && taken.every((t) => Math.abs(p.x - t.x) >= room || Math.abs(p.y - t.y) >= room);
+  for (let ring = 0, most = Math.ceil(Math.max(view.width, view.height) / room); ring <= most; ring++) {
+    const spots = [];
+    for (let i = -ring; i <= ring; i++) for (let j = -ring; j <= ring; j++) if (Math.max(Math.abs(i), Math.abs(j)) === ring) spots.push({ x: x + i * room, y: y + j * room, far: Math.hypot(i, j), i, j });
+    // Nearest first; of those as near, along the row before down it, and right before left.
+    const spot = spots.sort((a, b) => a.far - b.far || Math.abs(a.j) - Math.abs(b.j) || b.i - a.i || b.j - a.j).find(free);
+    if (spot) return { x: spot.x, y: spot.y };
+  }
+  return { x, y };
+}
+/** Where a pinned note points: its place in a still picture, else its element's corner. A film keeps the corner, clear of the frame. */
+function pinnedAt(note, target) {
+  if (!target || !onScreen(target)) return { x: (Number(note.x) || 0) / 100 * innerWidth, y: Number(note.y) || 0 };
+  const r = pageRect(target), { of, display } = note.point || {};
+  return display && of !== 'video' && of === target.localName
+    ? { x: r.left + r.width * display.x / 100, y: r.top + r.height * display.y / 100 }
+    : { x: r.left - 6, y: r.top - 6 };
+}
 
 export function createMarkers({ root, flow, outline, belongs, isMine, nameOf, onOpen }) {
   const page = h('div', { class: 'sat-markers', role: 'group', 'aria-label': 'Notes on this page' });
@@ -28,7 +57,8 @@ export function createMarkers({ root, flow, outline, belongs, isMine, nameOf, on
 
   function look(m) {
     const { note, el } = m, target = note.isFixed ? pickTarget([note.elementPath, note.selector], noteHints(note)) : noteElement(note);
-    if (target && !note.isMultiSelect) outline.element('marker', 'target', target);
+    if (note.three && m.canvas) outline.object('marker', m.canvas, note.three);
+    else if (target && !note.isMultiSelect) outline.element('marker', 'target', target);
     peek.replaceChildren(h('b', {}, [nameOf(note), SAY[stateOf(note)]].filter(Boolean).join(' · ')), h('span', {}, note.comment || ''));
     peek.hidden = false;
     const r = el.getBoundingClientRect(), w = peek.offsetWidth, height = peek.offsetHeight;
@@ -41,6 +71,9 @@ export function createMarkers({ root, flow, outline, belongs, isMine, nameOf, on
     const m = { note: null, el: null };
     const show = () => { if (!flow.state.composing) look(m); };
     m.el = h('button', { type: 'button', class: 'sat-marker', 'data-annotation-marker': '', 'data-kit-note': id, onclick: () => { unlook(); onOpen(m.note, m.el); }, onmouseenter: show, onmouseleave: unlook, onfocus: () => { if (m.el.matches(':focus-visible')) show(); }, onblur: unlook });
+    // Tracking may already be scheduled for the next animation frame.
+    // Do not expose a 3D pin at the origin before its first projection.
+    m.el.hidden = true;
     return m;
   }
 
@@ -65,9 +98,11 @@ export function createMarkers({ root, flow, outline, belongs, isMine, nameOf, on
       el.toggleAttribute('data-kind', false); if (n.isMultiSelect || n.box) el.dataset.kind = 'box';
       if (state) el.dataset.state = state; else delete el.dataset.state;
       el.setAttribute('aria-label', [`Note ${number} by ${nameOf(n)}: ${String(n.comment || '').slice(0, 160)}`, SAY[state]].filter(Boolean).join('. '));
-      const layer = n.isFixed ? pinned : page;
+      const layer = n.isFixed || n.three ? pinned : page;
+      if (n.three) m.canvas = pickTarget([n.elementPath, n.selector], noteHints(n));
+      else el.hidden = false;
       if (el.parentNode !== layer) layer.append(el);
-      if (!n.isFixed) {
+      if (!n.isFixed && !n.three) {
         const at = window.__SAT_MARKER_AT__?.(n);
         if (!at && !el.style.left) { el.style.left = (Number(n.x) || 0) + '%'; el.style.top = (Number(n.y) || 0) + 'px'; }
       }
@@ -75,8 +110,42 @@ export function createMarkers({ root, flow, outline, belongs, isMine, nameOf, on
     for (const [id, m] of drawn) if (!seen.has(id)) { if (m.el.matches(':hover,:focus')) unlook(); m.el.remove(); drawn.delete(id); }
     key = keyNow();
     settle();
+    track();
   }
   const keyNow = () => list.filter(belongs).map((n) => n.id).join();
+
+  // Track only when a 3D marker is on. Never raycast again while the camera
+  // moves. The ordinary half-second layout pass rebinds a replaced canvas.
+  let animation = 0;
+  function track() {
+    if (animation || page.hidden) return;
+    const frames = new Map(), taken = [], view = { width: innerWidth, height: innerHeight };
+    const room = matchMedia('(pointer: coarse)').matches ? TOUCH : MARKER + 4;
+    let any = false;
+    for (const { note, el, canvas } of drawn.values()) {
+      if (!note.three) continue;
+      any = true;
+      let at = null;
+      if (canvas && onPage(canvas)) {
+        if (hasThree(canvas)) {
+          let views = frames.get(canvas);
+          if (!views) frames.set(canvas, views = new Map());
+          const key = note.three.view?.join(',') || '';
+          if (!views.has(key)) {
+            try { views.set(key, threeFrame(canvas, note.three.view)); } catch { views.set(key, null); }
+          }
+          at = threePlace(canvas, note.three, false, views.get(key));
+        } else if (note.point?.display && onScreen(canvas)) at = pinnedAt(note, canvas);
+      }
+      el.hidden = !at || at.x < 0 || at.x > view.width || at.y < 0 || at.y > view.height;
+      if (el.hidden) continue;
+      const spot = pinnedSpot(at, taken, view, room);
+      taken.push(spot);
+      if (el.style.left !== spot.x + 'px') el.style.left = spot.x + 'px';
+      if (el.style.top !== spot.y + 'px') el.style.top = spot.y + 'px';
+    }
+    if (any) animation = requestAnimationFrame(() => { animation = 0; track(); });
+  }
 
   /** Keep the layer's corner on the page's own, whatever the body's margin or position, and pinned markers on their elements. */
   function settle() {
@@ -84,11 +153,19 @@ export function createMarkers({ root, flow, outline, belongs, isMine, nameOf, on
     const r = page.getBoundingClientRect(), dx = Math.round(r.left + scrollX), dy = Math.round(r.top + scrollY);
     if (dx || dy) { page.style.left = (parseFloat(page.style.left) || 0) - dx + 'px'; page.style.top = (parseFloat(page.style.top) || 0) - dy + 'px'; }
     page.style.width = document.documentElement.clientWidth + 'px';
-    for (const { note, el } of drawn.values()) {
+    const taken = [], view = { width: document.documentElement.clientWidth, height: innerHeight };
+    const room = matchMedia('(pointer: coarse)').matches ? TOUCH : MARKER + 4;
+    for (const m of drawn.values()) {
+      const { note, el } = m;
+      if (note.three) {
+        if (!m.canvas || !onPage(m.canvas)) m.canvas = pickTarget([note.elementPath, note.selector], noteHints(note));
+        continue;
+      }
       if (!note.isFixed) continue;
       const target = note.isMultiSelect ? null : pickTarget([note.elementPath, note.selector], noteHints(note));
-      if (target && onScreen(target)) { const t = pageRect(target); el.style.left = Math.max(12, t.left - 6) + 'px'; el.style.top = Math.max(12, t.top - 6) + 'px'; }
-      else { el.style.left = (Number(note.x) || 0) + '%'; el.style.top = (Number(note.y) || 0) + 'px'; }
+      const spot = pinnedSpot(pinnedAt(note, target), taken, view, room);
+      taken.push(spot);
+      el.style.left = spot.x + 'px'; el.style.top = spot.y + 'px';
     }
   }
 
@@ -97,5 +174,5 @@ export function createMarkers({ root, flow, outline, belongs, isMine, nameOf, on
   for (const e of ['show-and-tell:moment', 'show-and-tell:insets']) document.addEventListener(e, () => { if (keyNow() !== key) render(); });
   addEventListener('resize', () => render());
   flow.on((s, was) => { if (s.open !== was.open || s.markers !== was.markers) render(); if (s.composing && !was.composing) unlook(); });
-  return { render, destroy: () => clearInterval(timer) };
+  return { render, canvas: (id) => drawn.get(String(id))?.canvas, destroy: () => { clearInterval(timer); cancelAnimationFrame(animation); } };
 }

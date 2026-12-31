@@ -7,17 +7,35 @@
  * follows, a screen reader hears the new target, and coming back in returns to
  * the very element that was pressed, not the parent's first child.
  *
+ * The target's name opens a list of everything under the press (layers.js), for
+ * what is behind the front layer or several steps out. It opens inside the box,
+ * so it is never cut off, and pointing at a row outlines it on the page.
+ *
  * Words are never dropped. Esc puts them by (note-draft.js), a save the server
  * refuses leaves them in the field with the reason, and a press elsewhere on
  * the page is refused while there are any.
  */
 import { h, ICON } from './dom.js';
 import { HOOK, POPUP } from './hooks.js';
-import { elementTarget, ladder, startOn } from './target.js';
+import { layersAt } from './layers.js';
+import { elementTarget, hintOf, ladder, nameOf, startOn } from './target.js';
 import { failMessage } from '../ui.js';
 import { onPage, pageRect } from '../selector.js';
 
+import { holdThree, threeAt, threePlace } from '../three.js';
+
+// The DOM remains the element to inspect for selectors, frames and context.
+const node = (rung) => rung?.three ? rung.canvas : rung;
+const present = (rung) => onPage(node(rung));
+const rectOf = (el, three) => (three && threePlace(el, three, true)) || pageRect(el);
+function targetOf(rung, at) {
+  const target = elementTarget(node(rung), at);
+  if (!rung.three) return target;
+  return { ...target, label: rung.label, element: rung.label, three: rung.three };
+}
+
 const GAP = 10, EDGE = 12;
+const CHEVRON = ICON.narrower.replace(/<path[^>]*>/, '<path d="M7 10l5 5 5-5"/>');
 /** Beside the target, clear of it when there is room, and always whole on screen. */
 export function placeBeside(r, size, view) {
   const x = (v) => Math.max(EDGE, Math.min(v, view.width - size.width - EDGE)), y = (v) => Math.max(EDGE, Math.min(v, view.height - size.height - EDGE));
@@ -28,7 +46,7 @@ export function placeBeside(r, size, view) {
   return null;
 }
 
-export function createComposer({ root, flow, outline, contextFor = () => null, page = () => '', onAdd, onSave, onDelete, onInbox, say = () => {} }) {
+export function createComposer({ root, flow, outline, contextFor = () => null, page = () => '', onAdd, onSave, onDelete, onInbox, onTarget, say = () => {} }) {
   let now = null; // what the box on screen is about
 
   const draftOf = (about, editing) => window.__SAT_NOTE_DRAFT__?.(about, editing) ?? (editing ? about.comment : '');
@@ -37,7 +55,8 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
 
   function close() {
     if (!now) return false;
-    now.box.remove(); outline.clear('target'); now = null;
+    if (now.held) holdThree(now.held, false);
+    now.box.remove(); outline.clear('target'); outline.clear('preview'); now = null;
     flow.set({ composing: false });
     return true;
   }
@@ -52,12 +71,14 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
 
   function draw() {
     const { about, steps, scrolled } = now, { rects, drawn, targetElement } = now.over || about;
-    if (rects) outline.show('target', 'words', () => rects.map((r) => ({ ...r, top: r.top - (scrollY - scrolled) })));
+    if (targetElement && about.three) outline.object('target', targetElement, about.three);
+    else if (rects) outline.show('target', 'words', () => rects.map((r) => ({ ...r, top: r.top - (scrollY - scrolled) })));
     else if (drawn) outline.show('target', 'box', () => [{ left: drawn.x, top: drawn.y - scrollY, width: drawn.width, height: drawn.height }]);
     else if (targetElement) outline.element('target', 'target', targetElement);
     else outline.clear('target');
     now.what.textContent = about.label || about.element || 'This page';
     now.what.title = now.what.textContent;
+    now.pick?.setAttribute('aria-label', `Choose target: ${now.what.textContent}`);
     if (!steps) return;
     const [out, back] = now.stepButtons, up = steps[now.at + 1], down = steps[now.at - 1];
     for (const [b, el, verb] of [[out, up, 'Select parent'], [back, down, 'Select child']]) {
@@ -67,24 +88,32 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
       b.title = to ? `${verb}: ${to}` : verb;
     }
   }
-  const elementLabel = (el) => elementTarget(el, now.place).label;
+  const elementLabel = (el) => el.three ? el.label : elementTarget(el, now.place).label;
 
   function step(by) {
     if (!now?.steps) return;
     // The page may have drawn itself again under the box: only what is still there.
     let to = now.at + by;
-    while (now.steps[to] && !onPage(now.steps[to])) to += by;
+    while (now.steps[to] && !present(now.steps[to])) to += by;
     const el = now.steps[to];
     if (!el) { now.status.textContent = by > 0 ? 'This is the whole page.' : 'This is the element you pressed.'; return; }
+    aimAt(to);
+  }
+  /** The note is about this rung now, with the words so far. */
+  function aimAt(to) {
+    const el = now.steps[to];
+    unlist();
     now.at = to;
-    now.about = aim(elementTarget(el, now.place));
+    const at = placeNow();
+    now.about = aim(targetOf(el, at));
+    onTarget?.(node(el), at);
     // The draft follows the target, so Esc and a click there find these words again.
     const had = draftOf(now.about, false);
     if (had && had !== now.field.value) now.field.value = [now.field.value.trim(), had].filter(Boolean).join('\n\n');
     draw(); ready();
     // A button can have room below it inside the card. When the reviewer
     // chooses that card, clear the whole target while keeping the caret.
-    const target = pageRect(el), editor = now.box.getBoundingClientRect();
+    const target = rectOf(node(el), el.three), editor = now.box.getBoundingClientRect();
     if (target.right > editor.left && target.left < editor.right &&
         target.bottom > editor.top && target.top < editor.bottom) {
       const spot = placeBeside(target, editor, { width: innerWidth, height: innerHeight });
@@ -94,6 +123,102 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
       }
     }
     now.status.textContent = `Now on ${now.about.label}. ${to + 1} of ${now.steps.length}.`;
+  }
+
+  // Stay over the original press when the page or a frame has scrolled.
+  function placeNow() {
+    const { pressed, first, anchor, place } = now;
+    if (!anchor || !present(pressed[first])) return place;
+    const r = pageRect(node(pressed[first]));
+    return { x: place.x + r.left - anchor.left, y: place.y + r.top - anchor.top };
+  }
+
+  // ---- the list of targets ----
+  function preview(el) {
+    if (now.previewed === el) return;
+    now.previewed = el;
+    if (el?.three) outline.object('preview', el.canvas, el.three, el.label);
+    else if (el) outline.element('preview', 'box', el, nameOf(el)); else outline.clear('preview');
+  }
+  function unlist() {
+    if (!now?.list) return;
+    const { list: open, pick } = now, had = open.contains(document.activeElement);
+    now.list = null; preview(null); open.remove();
+    pick.setAttribute('aria-expanded', 'false');
+    now.box.style.top = now.top;
+    now.box.style.left = now.left;
+    if (had) pick.focus({ preventScroll: true });
+  }
+  function choose(el) {
+    const same = el === now.steps[now.at];
+    if (same || !present(el)) unlist();
+    if (same) { now.field.focus({ preventScroll: true }); return; }
+    if (!present(el)) { now.status.textContent = 'That is no longer on the page.'; return; }
+    // Something behind has its own way out; back on the one pressed, so does that.
+    const canvas = node(el);
+    now.steps = [now.steps, now.pressed].find((s) => s.includes(el)) ||
+      [...(now.behind.get(canvas) || []), ...ladder(canvas)];
+    if (el.three && now.held !== canvas) {
+      if (now.held) holdThree(now.held, false);
+      now.held = canvas;
+      holdThree(canvas, true);
+    }
+    aimAt(now.steps.indexOf(el));
+    now.field.focus({ preventScroll: true });
+  }
+  function list() {
+    if (now.list) { unlist(); return; }
+    // Reuse the choices when moving back and forth on the same draft.
+    now.layers ??= layersAt(now.pressed.slice(now.first).filter((rung) => !rung.three), placeNow())
+      .flatMap((el) => {
+        if (el === now.objects[0]?.canvas) return [...now.objects, el];
+        // A caption can sit over a model. Only inspect obscured canvases
+        // when the reviewer actually asks for the other layers.
+        if (el.localName !== 'canvas') return [el];
+        const inside = threeAt(el, now.points?.get(el));
+        if (inside.length) now.behind.set(el, inside);
+        return [...inside, el];
+      });
+    const current = now.steps[now.at], all = now.layers.filter(present);
+    if (!all.includes(current)) all.unshift(current);
+    const rows = all.map((el) => h('button', {
+      type: 'button', class: 'sat-layer', role: 'option', tabindex: el === current ? 0 : -1, 'aria-selected': String(el === current),
+      onclick: () => choose(el),
+      // Pointing and the arrow keys share one place in the list: what has focus is what is outlined.
+      onpointermove: (e) => { e.currentTarget.focus({ preventScroll: true }); preview(el); },
+      onfocus: () => preview(el),
+    }, h('span', {}, el.three ? el.label : nameOf(el)), h('small', {}, el.three ? el.three.kind : hintOf(el))));
+    now.list = h('div', {
+      class: 'sat-layers', id: 'sat-layers', role: 'listbox', 'aria-label': 'What is under your click, front to back',
+      onpointerleave: () => preview(null),
+      onfocusout: () => preview(null),
+      onkeydown: (e) => {
+        const at = rows.indexOf(document.activeElement), to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: rows.length - 1 }[e.key];
+        if (to === undefined || e.altKey || e.metaKey || e.ctrlKey) return;
+        e.preventDefault(); rows[(to + rows.length) % rows.length].focus();
+      },
+    }, rows);
+    now.pick.parentElement.after(now.list);
+    now.pick.setAttribute('aria-expanded', 'true');
+    // The box grows down: lift it when that would take it off the screen.
+    now.top = now.box.style.top;
+    now.left = now.box.style.left;
+    const r = now.box.getBoundingClientRect(), bar = root.querySelector('.sat-shell')?.getBoundingClientRect();
+    let top = Math.max(EDGE, Math.min(r.top, innerHeight - EDGE - r.height));
+    // Keep the mode switch reachable while the list is expanded on a phone.
+    if (bar && r.right > bar.left && r.left < bar.right && top + r.height > bar.top && top < bar.bottom) {
+      if (bar.top - GAP - r.height >= EDGE) top = bar.top - GAP - r.height;
+      else if (bar.bottom + GAP + r.height <= innerHeight - EDGE) top = bar.bottom + GAP;
+    }
+    // Leave the whole object visible while previewing its other layers.
+    const rect = now.about.three && threePlace(now.held, now.about.three, true);
+    const side = rect && placeBeside(rect, r, { width: innerWidth, height: innerHeight });
+    if (side) {
+      now.box.style.left = side.left + 'px';
+      top = side.top;
+    }
+    if (top !== r.top) now.box.style.top = (parseFloat(now.top) + top - r.top) + 'px';
+    rows[all.indexOf(current)].focus();
   }
 
   function ready() { now?.primary?.setAttribute('aria-disabled', String(!words())); }
@@ -130,16 +255,22 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
    * @param {'new'|'edit'|'read'} [o.as]
    * @param {string} [o.reason]    why it can only be read
    */
-  function open({ about, element, place = { x: innerWidth / 2, y: innerHeight / 3 }, over = null, as = 'new', by = '', reason = '' }) {
+  function open({ about, element, objects = [], points, place = { x: innerWidth / 2, y: innerHeight / 3 }, over = null, as = 'new', by = '', reason = '' }) {
     close();
     const steps = element && as === 'new' ? ladder(element) : null;
     if (steps && !steps.length) steps.push(document.body);
     const at = steps ? startOn(steps) : 0;
-    if (steps) about = elementTarget(steps[at], place);
+    if (steps) {
+      steps.unshift(...objects);
+      about = targetOf(steps[at], place);
+    }
+    const held = objects[0]?.canvas || (about.three && over?.targetElement);
+    if (held) holdThree(held, true);
     if (as === 'new') about = aim(about);
     const editing = as === 'edit', reading = as === 'read';
 
     const what = h('span', { class: 'sat-what', id: 'sat-what' });
+    const pick = steps && steps.length > 1 ? h('button', { type: 'button', class: 'sat-pick', 'aria-haspopup': 'listbox', 'aria-expanded': 'false', 'aria-controls': 'sat-layers', onclick: list, onkeydown: (e) => { if (e.key === 'ArrowDown' && !e.altKey && !now.list) { e.preventDefault(); list(); } } }, what, h('span', { class: 'sat-chevron', svg: CHEVRON })) : null;
     const status = h('span', { class: 'sat-sr', role: 'status' });
     const whyLine = h('p', { class: 'sat-why', role: 'alert', hidden: true });
     const stepButtons = steps && [h('button', { type: 'button', class: 'sat-step', 'aria-keyshortcuts': 'Alt+ArrowUp', svg: ICON.wider, onclick: () => step(1) }), h('button', { type: 'button', class: 'sat-step', 'aria-keyshortcuts': 'Alt+ArrowDown', svg: ICON.narrower, onclick: () => step(-1) })];
@@ -148,7 +279,7 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
     const asked = about.replies?.at?.(-1), question = asked?.from === 'agent' ? asked.message : '';
     const inbox = (reading || question) && onInbox ? h('button', { type: 'button', onclick: () => { if (yields()) onInbox(about); } }, question ? 'Answer in inbox' : 'Open inbox') : null;
     const box = h('div', { ...POPUP, class: 'sat-note' + (flow.state.theme === 'light' ? ' ' + HOOK.light : ''), role: 'dialog', 'aria-label': reading ? 'Note' : editing ? 'Edit comment' : 'Comment', onkeydown: keys },
-      h('div', { class: 'sat-about' }, what, steps && h('span', { class: 'sat-steps', role: 'group', 'aria-label': 'What the note is about' }, stepButtons)),
+      h('div', { class: 'sat-about' }, pick || what, steps && h('span', { class: 'sat-steps', role: 'group', 'aria-label': 'What the note is about' }, stepButtons)),
       by && h('p', { class: 'sat-why' }, by),
       about.selectedText && h('blockquote', { class: 'sat-quote' }, about.selectedText),
       reading ? h('p', { class: 'sat-said' }, about.comment || '') : field,
@@ -160,13 +291,14 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
         inbox,
         h('button', { type: 'button', class: HOOK.cancel, onclick: close }, reading ? 'Close' : 'Cancel'),
         primary));
-    now = { about, over, steps, at, place, editing, box, field, what, status, why: whyLine, primary, stepButtons, scrolled: scrollY };
+    now = { about, over, held, objects, points, behind: new Map(), steps, pressed: steps, first: at, layers: null, pick, list: null, previewed: null, at, place, editing, box, field, what, status, why: whyLine, primary, stepButtons, scrolled: scrollY };
     if (field) field.value = draftOf(about, editing);
     root.append(box);
     draw(); ready();
     const { rects, drawn, targetElement } = over || about;
-    const r = rects ? rects.at(-1) : drawn ? { left: drawn.x, top: drawn.y - scrollY, right: drawn.x + drawn.width, bottom: drawn.y - scrollY + drawn.height } : targetElement && onPage(targetElement) ? pageRect(targetElement) : null;
+    const r = rects ? rects.at(-1) : drawn ? { left: drawn.x, top: drawn.y - scrollY, right: drawn.x + drawn.width, bottom: drawn.y - scrollY + drawn.height } : targetElement && onPage(targetElement) ? rectOf(targetElement, about.three) : null;
     const size = { width: box.offsetWidth, height: box.offsetHeight }, view = { width: innerWidth, height: innerHeight };
+    if (steps) now.anchor = about.three ? pageRect(targetElement) : r;
     const spot = (r && placeBeside({ left: Math.max(r.left, 0), right: r.right ?? r.left + r.width, top: r.top, bottom: r.bottom ?? r.top + r.height }, size, view)) || placeBeside({ left: place.x, right: place.x, top: place.y, bottom: place.y }, size, view) || { left: EDGE, top: EDGE };
     box.style.left = spot.left + 'px'; box.style.top = spot.top + 'px';
     flow.set({ composing: true });
@@ -175,6 +307,12 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
     return true;
   }
 
+  // One layer at a time: the first Esc closes the list, and the note stays. On
+  // window, and before a11y.js is there, which closes the note from the same place.
+  addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || !now?.list || !(now.box.contains(e.target) || e.target === document.body)) return;
+    e.preventDefault(); e.stopImmediatePropagation(); unlist();
+  }, true);
   flow.on((s, was) => { if (now && s.theme !== was.theme) now.box.classList.toggle(HOOK.light, s.theme === 'light'); });
   return { open, close, yields, step, get about() { return now?.about || null; }, get dirty() { return !!now && changed(); } };
 }

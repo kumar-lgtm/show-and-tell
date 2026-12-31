@@ -13,7 +13,7 @@ export const PICTURE = 'video, canvas, img, svg';
 export const OURS = '[data-feedback-toolbar],[data-sat-root],[data-sat-toolbar],[data-annotation-marker],[data-annotation-popup],#sat-root';
 
 const px = (v) => parseFloat(v) || 0;
-const above = (n) => n.parentElement || (n.getRootNode?.() instanceof ShadowRoot ? n.getRootNode().host : null);
+const above = (n) => n.parentElement || n.getRootNode?.().host || null; // not `instanceof ShadowRoot`: a frame has its own
 export const upFrom = above;
 
 /** What the transforms on it and around it do to a length: a 2×2 matrix, or null for a 3D one. */
@@ -66,6 +66,11 @@ function mapper(el) {
   const [ox, oy] = halves(s.objectPosition || ''), x0 = left + offsetIn(ox, cw - pw), y0 = top + offsetIn(oy, ch - ph);
   const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
   return {
+    // Inverse of at(): project a point in a moving canvas to its element box.
+    display(u, v) {
+      const x = x0 + u * pw - w / 2, y = y0 + v * ph - h / 2;
+      return [0.5 + (m.a * x + m.c * y) / r.width, 0.5 + (m.b * x + m.d * y) / r.height];
+    },
     at(x, y) {
       // Back through the transforms, from the middle: it stays the middle through all of them.
       const dx = x - cx, dy = y - cy, lx = (m.d * dx - m.c * dy) / det + w / 2, ly = (m.a * dy - m.b * dx) / det + h / 2;
@@ -101,10 +106,31 @@ export function drewOn(el, part) { drawn = part ? { el, part } : null; }
 export function takeDrawn(el) { const d = drawn; drawn = null; return d && d.el === el ? d.part : null; }
 
 /** Nothing to see here: a layer that only holds other things, such as the box around a game's score. */
+const CONTROL = 'button,a,input,textarea,select,label,summary,iframe,audio,object,embed,progress,meter,hr,[role=button],[role=link],[role=slider],[role=checkbox],[role=switch],[role=tab],[role=menuitem],[contenteditable]:not([contenteditable=false])';
+const none = (c) => c === 'transparent' || /^rgba\(.*, 0\)$|\/ 0\)$/.test(c);
+const painted = (s) => !none(s.backgroundColor) || s.backgroundImage !== 'none' || s.boxShadow !== 'none' || (s.backdropFilter || 'none') !== 'none'
+  || ['Top', 'Right', 'Bottom', 'Left'].some((side) => parseFloat(s['border' + side + 'Width']) > 0 && (!none(s['border' + side + 'Color']) || s.borderImageSource !== 'none'));
 function clear(el) {
-  if (el.matches('button,a,input,textarea,select,label,iframe,audio,' + PICTURE) || [...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim())) return false;
-  const s = getComputedStyle(el), none = (c) => c === 'transparent' || /^rgba\(.*, 0\)$/.test(c);
-  return none(s.backgroundColor) && s.backgroundImage === 'none' && !['Top', 'Right', 'Bottom', 'Left'].some((side) => parseFloat(s['border' + side + 'Width']) > 0 && !none(s['border' + side + 'Color']));
+  if (el.closest(CONTROL + ',' + PICTURE) || [...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim()) || painted(getComputedStyle(el))) return false;
+  // An empty ::before that draws nothing is only there for layout.
+  return !['::before', '::after'].some((part) => { const s = getComputedStyle(el, part); return !/^(none|normal)$/.test(s.content) && s.display !== 'none' && (s.content !== '""' || painted(s)); });
+}
+/**
+ * What a press on `hit` is about. A clear layer over a canvas, an image or a
+ * video takes the press, and the reviewer sees only the picture: that one, then.
+ * Words, controls and anything drawn in between stay what was hit. `x` and `y`
+ * are in the window `hit` is in, so this works in a frame too.
+ */
+export function pictureUnder(hit, x, y) {
+  if (!hit || !clear(hit)) return hit;
+  const root = hit.getRootNode();
+  for (const n of root.elementsFromPoint?.(x, y) || []) {
+    if (n === hit || n.closest(OURS) || n.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) === false) continue;
+    if (n.matches('canvas,img,video')) return n;
+    // What a component draws inside itself can't be seen from here.
+    if (!clear(n) || (n.shadowRoot && n.shadowRoot !== root)) return hit;
+  }
+  return hit;
 }
 /** The picture that was pressed. Not one with a heading, a button or a score lying over it: that is what they meant. */
 export function pictureAt(x, y, path) {
@@ -112,4 +138,9 @@ export function pictureAt(x, y, path) {
   const inside = path.find((n) => n instanceof Element && n.matches(PICTURE)); if (inside) return inside;
   const top = document.elementsFromPoint(x, y).find((n) => !n.closest(OURS) && !clear(n));
   return top?.closest(PICTURE) || null;
+}
+
+/** Normalized canvas coordinates to a share of its CSS box. */
+export function canvasDisplay(el) {
+  try { return mapper(el)?.display; } catch { return null; }
 }

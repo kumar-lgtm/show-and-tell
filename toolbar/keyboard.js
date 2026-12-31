@@ -20,6 +20,10 @@
  * in the game even if Review opened meanwhile; a T that opened Tweak is never
  * heard by the page as a release.
  *
+ * "Use the page" gives the project its keys with the bar still open. Our own
+ * buttons, panels and notes keep the keys pressed in them, and Escape and the
+ * launcher still work. Chosen with a press, focus goes back to the page too.
+ *
  * What a page can do (all optional):
  *
  *   document.addEventListener('show-and-tell:keys', (e) => e.detail.owner)  // 'review' | 'project'
@@ -87,9 +91,9 @@ const PRESSED = /^(button|checkbox|radio|range|color|file|submit|reset|image)$/;
  * type-to-find count. A focused component with a closed root says nothing about
  * what is inside it, so it gets the benefit of the doubt.
  */
-export function typing(e) {
-  const t = e.composedPath()[0];
-  if (!(t instanceof Element)) return false;
+export const typing = (e) => isText(e.composedPath()[0]);
+function isText(t) {
+  if (t?.nodeType !== 1) return false; // not instanceof: it may be in a frame
   if (t.isContentEditable) return true;
   if (t.localName === 'input') return !PRESSED.test(t.type);
   if (t.closest('textarea,select,[role=textbox],[role=searchbox],[role=combobox],[role=spinbutton]')) return true;
@@ -103,14 +107,15 @@ const expanded = (s = shell()) => !!s && /expanded/.test(s.className);
 const inChrome = (e) => e.composedPath().some((n) => n instanceof Element && n.matches(CHROME));
 const inPageText = (e) => !!window.__SAT_EDIT__?.active && e.composedPath().some((n) => n instanceof Element && n.matches('[data-sk-edit]'));
 const recording = () => !!window.__SAT_VOICE_RECORDING__ && window.__SAT_VOICE_KIND__ === 'session';
+const usingPage = () => !!window.__SAT_NATIVE__?.usingPage && expanded();
 const checking = () => !!window.__SAT_CHECK__?.showing?.();
 /** A dialog of ours on screen with the toolbar closed: the agent's question, Check. */
 const dialogUp = () => [...document.querySelectorAll('.sk-edit-ui')].some((h) => [...(h.shadowRoot?.querySelectorAll('[role=dialog]') || [])].some((n) => n.getClientRects().length > 0));
 
-/** 'review' or 'project'. While Talk lets the reviewer use the page, the project has the keys back. */
+/** 'review' or 'project'. While Talk or "Use the page" lets the reviewer use the page, the project has the keys back. */
 export function owner() {
   if (recording() && !window.__SAT_VOICE_POINT__) return 'project';
-  return expanded() || checking() || document.querySelector('[data-annotation-popup]') ? 'review' : 'project';
+  return expanded() && !usingPage() || checking() || document.querySelector('[data-annotation-popup]') ? 'review' : 'project';
 }
 
 const commands = {};
@@ -155,11 +160,11 @@ function decide(e) {
   if (!handled && s && !e.repeat && (chord(e) || launches(e))) return { kind: 'claim', run: toggle };
   const altGr = !!e.getModifierState?.('AltGraph'), bare = !e.metaKey && !e.ctrlKey && !e.altKey && !altGr;
   // Always Review's, even from a field on the page, or there would be no way back out of it. One press, one layer.
-  if (e.key === 'Escape') return review || ours || recording() && !text || dialogUp() ? HIDE : PASS;
+  if (e.key === 'Escape') return review || usingPage() || ours || recording() && !text || dialogUp() ? HIDE : PASS;
   if (onButton && bare && (e.key === 'Enter' || e.key === ' ')) return HIDE;
   if (pagesOwn(e)) return PASS;
   if (ours && text) return HIDE;
-  if (review && !text) {
+  if ((review || ours && usingPage()) && !text) {
     const action = bare && !handled && !e.repeat && expanded(s) && !recordingPaused() ? actionFor(e, settings.map) : '';
     if (action && commands[action]) return { kind: 'claim', run: () => commands[action](), action };
     if (bare) return HIDE;
@@ -230,11 +235,58 @@ export function toggle() {
  * False when there is nowhere to go back to, and the closed toolbar should have it.
  */
 export function leave() {
-  const { from, by, body } = entry || {}; entry = null;
+  const { from, by, body, used } = entry || {}; entry = null;
   if (from?.isConnected && from.getClientRects().length) { from.focus({ preventScroll: true }); if (deepFocus() === from) return true; }
-  // Opened with a key while playing or presenting: the page itself had it, and Space must not press the toolbar.
-  if (by === 'key' && body) { const a = document.activeElement; if (a && a !== document.body) a.blur(); return true; }
+  // Opened with a key while playing or presenting, or the page was in use: the page itself had it, and Space must not press the toolbar.
+  if (used || by === 'key' && body) { const a = document.activeElement; if (a && a !== document.body) a.blur(); return true; }
   return false;
+}
+
+// ---- Use the page ------------------------------------------------------------
+let lastFocus = null, pressed = false, using = false;
+const isFrame = (n) => /^I?FRAME$/.test(n?.tagName);
+/** A frame's window, or null when it is another origin's: that one is left alone. */
+const inside = (frame) => { try { return frame.contentDocument && frame.contentWindow; } catch { return null; } };
+const onScreen = (n) => {
+  if (!n?.isConnected || n.checkVisibility && !n.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return false;
+  const r = n.getBoundingClientRect();
+  return r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
+};
+/** The frame that is the page, as far as anyone looking can tell: in front at the centre, and most of the window. */
+function fullFrame() {
+  const n = document.elementsFromPoint(innerWidth / 2, innerHeight / 2).find((el) => !el.closest(CHROME));
+  if (!isFrame(n)) return null;
+  const r = n.getBoundingClientRect(), w = Math.min(r.right, innerWidth) - Math.max(r.left, 0), h = Math.min(r.bottom, innerHeight) - Math.max(r.top, 0);
+  return w * h >= innerWidth * innerHeight * .75 ? n : null;
+}
+/** Focus is in a frame now, where the guard doesn't reach: the two keys that lead back out still have to work. */
+function frameKey(e) {
+  if (!usingPage() || e.isComposing || e.repeat || !(e.key === 'Escape' || !e.defaultPrevented && (chord(e) || launches(e)))) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  const view = e.currentTarget, up = (k) => { if (k.code !== e.code) return; k.stopImmediatePropagation(); view.removeEventListener('keyup', up, true); };
+  view.addEventListener('keyup', up, true); // the release is ours too
+  if (e.key !== 'Escape' || !commands.closePanel?.()) toggle();
+}
+const tend = (frame) => inside(frame)?.addEventListener('keydown', frameKey, true);
+/** Focus a frame's page, and the frame inside it that had focus. Never a field: arrows and Space would type. */
+function enterFrame(frame) {
+  tend(frame);
+  for (let next; isFrame(next = inside(frame).document.activeElement) && inside(next);) tend(frame = next);
+  const at = inside(frame).document.activeElement;
+  if (isText(at)) at.blur();
+  frame.focus({ preventScroll: true });
+  inside(frame).focus();
+}
+/** After a press on "Use the page": keys go where they went before the toolbar was used. */
+export function returnToPage() {
+  const now = deepFocus();
+  if (!usingPage() || owner() !== 'project' || ofPage(now) || isText(now)) return;
+  const was = onScreen(lastFocus) ? lastFocus : null, frame = isFrame(was) ? inside(was) && was : !was && fullFrame();
+  if (frame && inside(frame)) { enterFrame(frame); return; }
+  if (was && !isFrame(was) && !isText(was)) was.focus({ preventScroll: true });
+  if (deepFocus() === was) return;
+  now?.blur?.();
+  entry = { ...entry, used: true };
 }
 
 /** Tell the page, and the reviewer, when the keyboard changes hands. */
@@ -289,6 +341,18 @@ export function startKeyboard(from) {
   addEventListener('pointerdown', (e) => { const s = shell(); if (s && !expanded(s) && e.composedPath().includes(s)) arrive('pointer'); }, true);
   window.__SAT_THEIR_KEY__ = isTheirs; // the component's own Escape (build.mjs)
   document.addEventListener('show-and-tell:voice-capture', () => setTimeout(changed, 0));
-  document.addEventListener('show-and-tell:slot', changed);
+  document.addEventListener('show-and-tell:slot', () => {
+    changed();
+    const now = usingPage();
+    // From the keyboard, focus stays on the control that was used.
+    if (now && !using && pressed) setTimeout(returnToPage, 0);
+    using = now;
+  });
+  // A press, not Enter or Space on a button (those click with no detail). Over once this click is.
+  addEventListener('click', (e) => { pressed = !!e.detail && inChrome(e); if (pressed) setTimeout(() => { pressed = false; }, 0); }, true);
+  const noteFocus = () => { const a = deepFocus(); if (ofPage(a)) lastFocus = a; };
+  addEventListener('focusin', () => { noteFocus(); if (usingPage()) setTimeout(changed, 0); }, true); // a note opened or closed
+  addEventListener('blur', () => setTimeout(() => { noteFocus(); if (usingPage() && isFrame(deepFocus())) tend(deepFocus()); }, 0)); // focus went into a frame
+  document.addEventListener('load', (e) => { if (usingPage() && isFrame(e.target)) tend(e.target); }, true); // its next page
   window.__SHOW_AND_TELL__ = { ...(window.__SHOW_AND_TELL__ || {}), keys: { get owner() { return owner(); }, get early() { return guard.early; }, owns: (e) => decide(e).kind !== 'pass' } };
 }

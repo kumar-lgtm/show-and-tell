@@ -19,6 +19,8 @@ import { newId } from './dom.js';
 import { createNotes, failed, isOpen } from './notes.js';
 import { createOutline } from './outline.js';
 import { createPicker } from './picker.js';
+import { threeHover } from '../three.js';
+import { addPicturePoint } from '../point.js';
 import { createComposer } from './composer.js';
 import { createMarkers } from './markers.js';
 import { createBar } from './bar.js';
@@ -69,12 +71,15 @@ export function createNative({ endpoint, belongs = () => true, contextFor, copy 
   const here = () => notes.list().filter((n) => !cleared.has(n));
   const outline = createOutline(root);
 
+  let spot = null; // the press the open comment began with (point.js)
+  const compose = (what, from = null) => { spot = from; return composer.open(what); };
   const composer = createComposer({
     root, flow, outline, contextFor, page: pageKey, say,
+    onTarget: (el, at) => addPicturePoint(spot, el, at),
     onAdd(about, comment) {
       const { page: on, ...fields } = storable(about);
       const note = { ...fields, id: newId(), kind: 'feedback', comment, timestamp: Date.now(), reviewer: reviewerName() || undefined };
-      onAdd(note); // the film, the game and the viewport add theirs to the same object before it is sent
+      onAdd(note, { el: about.targetElement, spot }); // the film, the game and the viewport add theirs to the same object before it is sent
       notes.add(note, on);
       tell('note.added', note);
     },
@@ -84,7 +89,7 @@ export function createNative({ endpoint, belongs = () => true, contextFor, copy 
   });
 
   function openNote(n, el) {
-    const mine = ownsNote(n), plain = EDITABLE.has(n.kind || 'feedback'), r = el.getBoundingClientRect(), target = n.isFixed || n.isMultiSelect ? null : noteElement(n);
+    const mine = ownsNote(n), plain = EDITABLE.has(n.kind || 'feedback'), r = el.getBoundingClientRect(), target = n.three ? markers.canvas(n.id) : n.isFixed || n.isMultiSelect ? null : noteElement(n);
     if (!composer.yields()) return;
     stopArrange();
     composer.open({
@@ -103,11 +108,16 @@ export function createNative({ endpoint, belongs = () => true, contextFor, copy 
   };
   const picker = createPicker({
     active: picking, yields: composer.yields,
-    onHover: (el) => { if (isElement(el) && picking() && !flow.state.composing) outline.element('hover', 'hover', el, window.__SAT_NAME__?.(el) || labelOf(el)); else outline.clear('hover'); },
-    onElement: (element, place) => composer.open({ element, place }),
-    onWords: (range, words, doc) => { const about = textTarget(range, words, inWindow(doc)); if (about) composer.open({ about }); },
+    onHover: (el, at) => {
+      if (!isElement(el) || !picking() || flow.state.composing) return outline.clear('hover');
+      const hit = at && threeHover(el, at.x, at.y);
+      if (hit) outline.object('hover', el, hit.three, hit.label);
+      else outline.element('hover', 'hover', el, window.__SAT_NAME__?.(el) || labelOf(el));
+    },
+    onElement: (element, place, from) => compose({ element, place, objects: from?.objects, points: from?.points }, from),
+    onWords: (range, words, doc) => { const about = textTarget(range, words, inWindow(doc)); if (about) compose({ about }); },
     onDraw: (r) => { if (r) outline.show('draw', 'box', () => [r]); else outline.clear('draw'); },
-    onBox: (r) => composer.open({ about: boxTarget(r), place: { x: r.left, y: r.bottom } }),
+    onBox: (r, from) => compose({ about: boxTarget(r), place: { x: r.left, y: r.bottom } }, from),
   });
 
   // ---- layout moves (arrange.js) ----
@@ -196,7 +206,7 @@ export function createNative({ endpoint, belongs = () => true, contextFor, copy 
     if (!on) { picker.cancel(); picker.clear(); }
   }
   flow.on((s, was) => {
-    if (s.paused !== was.paused) pause(s.paused);
+    if ((s.paused && s.open) !== (was.paused && was.open)) pause(s.paused && s.open);
     if (s.composing && !was.composing) picker.clear();
     if (s.arranging !== was.arranging) {
       bar.bar.style.zIndex = s.arranging ? Z.panel : ''; // above the layer that covers the page, so every other mode is one press away
@@ -213,8 +223,8 @@ export function createNative({ endpoint, belongs = () => true, contextFor, copy 
     if (!composer.yields()) return;
     stopArrange();
     // On an element, start from it again: its place may have changed since.
-    if (element?.isConnected && !selectedText && !drawn) { const r = element.getBoundingClientRect(); composer.open({ about: { ...e.detail }, place: { x: r.left, y: r.bottom } }); }
-    else composer.open({ about: { ...rest, targetElement: element, selectedText, drawn, rects: undefined } });
+    if (element?.isConnected && !selectedText && !drawn) { const r = element.getBoundingClientRect(); compose({ about: { ...e.detail }, place: { x: r.left, y: r.bottom } }); }
+    else compose({ about: { ...rest, targetElement: element, selectedText, drawn, rects: undefined } });
   });
 
   // Last in line: whatever is in front (a menu, a panel, Tweak) takes Esc first

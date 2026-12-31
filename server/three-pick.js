@@ -35,6 +35,10 @@ export function threeTools(g) {
       if (!was || size > was.size * 1.05 || (same(size, was.size) && !(r.target && !was.r.target))) seen.set(r.scene, { r, size, part: p });
     }
     let best = null, most = -1;
+    if (seen.size === 1) {
+      const { r, part } = seen.values().next().value;
+      return (shown = { ...r, part });
+    }
     for (const { r, part: p } of seen.values()) { let n = 0; r.scene.traverseVisible((o) => { if (o.isMesh || o.isSprite || o.isPoints) n++; }); if (n > most || (n === most && r.camera.isPerspectiveCamera)) { best = { ...r, part: p }; most = n; } }
     return best ? (shown = best) : null;
   }
@@ -61,7 +65,7 @@ export function threeTools(g) {
   }
 
   /** Nearest hit of a ray (in the object's own space) on its triangles: distance along the ray, or null. */
-  function hitMesh(o, from, dir, budget) {
+  function hitMesh(o, from, dir, budget, surface) {
     const pos = o.geometry.attributes.position, index = o.geometry.index, uvs = o.geometry.attributes.uv, n = index ? index.count : pos.count;
     if (budget.left < n) return undefined;
     budget.left -= n;
@@ -77,14 +81,22 @@ export function threeTools(g) {
       const q = cross(s, e1), v = dot(dir, q) / det; if (v < 0 || u + v > 1) continue;
       const t = dot(e2, q) / det; if (t <= 1e-6 || (best !== null && t >= best)) continue;
       const uv = uvs && [uvs.getX(ia) * (1 - u - v) + uvs.getX(ib) * u + uvs.getX(ic) * v, uvs.getY(ia) * (1 - u - v) + uvs.getY(ib) * u + uvs.getY(ic) * v];
-      if (clear(mats[0] || {}, uv)) continue;
+      const material = Array.isArray(o.material) ? o.geometry.groups.find((g) => i >= g.start && i < g.start + g.count)?.materialIndex : 0;
+      const paint = mats[material];
+      if (!paint || paint.visible === false || paint.colorWrite === false || (paint.transparent && paint.opacity < 0.04) || clear(paint, uv)) continue;
+      if (surface) {
+        if ((paint.side === 0 && det < 0) || (paint.side === 1 && det > 0)) continue;
+        surface.local = from.map((x, k) => x + t * dir[k]);
+        surface.material = material;
+        if (moved) { surface.triangle = [ia, ib, ic]; surface.weights = [1 - u - v, u, v]; }
+      }
       best = t;
     }
     return best;
   }
 
   /** @returns {{object, instance?: number}|null}  x and y from -1 to 1, up is positive */
-  function pick(x, y) {
+  function pick(x, y, exact = false) {
     const s = stage(x, y); if (!s) return null;
     x = ((x + 1) / 2 - s.part[0]) / s.part[2] * 2 - 1; y = ((y + 1) / 2 - s.part[1]) / s.part[3] * 2 - 1;
     const { scene, camera } = s, unproject = (z) => { const p = at(camera.projectionMatrixInverse.elements, x, y, z); return at(camera.matrixWorld.elements, p[0], p[1], p[2]); };
@@ -109,13 +121,19 @@ export function threeTools(g) {
     let best = null;
     for (const f of found) {
       if (best && f.first > best.t) break;
-      if (f.o.isSprite) { if (!best || f.along < best.t) best = { t: f.along, f }; continue; }
+      if (f.o.isSprite) { if (exact) continue; if (!best || f.along < best.t) best = { t: f.along, f }; continue; }
       const back = inv(f.m), from = at(back, near[0], near[1], near[2]), to = at(back, near[0] + dir[0], near[1] + dir[1], near[2] + dir[2]);
-      const t = hitMesh(f.o, from, sub(to, from), budget); // the local step is one world unit, so t is in world units
-      if (t === undefined) { if (!best) best = { t: f.along, f }; continue; } // too much geometry to test: its outline will do
-      if (t !== null && (!best || t < best.t)) best = { t, f };
+      const surface = exact ? {} : null;
+      const t = hitMesh(f.o, from, sub(to, from), budget, surface); // the local step is one world unit, so t is in world units
+      if (t === undefined) { if (exact) return null; if (!best) best = { t: f.along, f }; continue; } // too much geometry to test: its outline will do
+      if (t !== null && (!best || t < best.t)) best = { t, f, surface };
     }
-    return best ? { object: best.f.o, ...(best.f.o.isInstancedMesh ? { instance: best.f.i } : {}) } : null;
+    if (exact && best) {
+      const world = at(best.f.m.elements, ...best.surface.local);
+      const clip = at(camera.projectionMatrix.elements, ...at(camera.matrixWorldInverse.elements, ...world));
+      if (Math.abs(clip[2]) > 1) return null;
+    }
+    return best ? { object: best.f.o, ...best.surface, ...(best.f.o.isInstancedMesh ? { instance: best.f.i } : {}) } : null;
   }
 
   const label = (o) => o.name || o.userData?.name || materials(o).map((m) => m.name).find(Boolean) || '';

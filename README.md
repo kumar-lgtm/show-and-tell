@@ -1,6 +1,6 @@
 # Show and tell
 
-**[Get Show and tell v0.2.0](https://github.com/kumar-lgtm/show-and-tell/releases/latest)** · [Installation](#install-show-and-tell) · [Annotation engine](docs/annotation-engine.md)
+**[Get Show and tell v0.3.0](https://github.com/kumar-lgtm/show-and-tell/releases/latest)** · [Installation](#install-show-and-tell) · [Annotation engine](docs/annotation-engine.md)
 
 Review rounds on your local dev server, with your coding agent. A reviewer points
 at the page and says, types or edits what should change. The agent gets notes
@@ -14,6 +14,11 @@ together, then check each one on the page.
 https://github.com/user-attachments/assets/0d701b98-2316-4212-ab39-d03d41027506
 
 [Watch on the web](https://www.braveenkumar.com/?project=show-and-tell#sandbox) · The demo uses the CLI and a local script to apply the changes between shots.
+
+**New in 0.3.0** · [Pin a note to a Three.js object](#comment-on-a-threejs-scene),
+switch between a part and its parent while keeping your draft, and use the
+page to move through a slide deck or orbit a model. If you already installed
+the loader in a page, reinstall it before testing 3D picking.
 
 Point, talk, type or edit text in place. Voice is local and free: speak a
 review while you click or box parts of the page, then edit a transcript whose
@@ -724,6 +729,20 @@ changed files with `cache: 'reload'` first, and both wait while a recording or
 unsent text would be lost. Turn it off with `fresh: false` in the toolbar
 config.
 
+## Comment on a Three.js scene
+
+Open **Comment** and point at a model. A highlight and a name show what a
+click or tap will select. Use the name above your comment to move from a part
+to a named group or the whole canvas. Option/Alt + ↑ and ↓ step through these
+choices without clearing your draft. Use **Use the page** to orbit the camera
+or move to another slide. A pin follows the selected spot as the view changes.
+
+On a regular page the early loader observes Three.js WebGL renderers. Give
+meshes descriptive names and stable IDs to help notes survive reloads.
+For merged meshes, shader animation, same-origin frames and custom draw loops,
+see [setting up 3D targets](docs/annotation-engine.md#threejs-targets).
+Games can still use `--game` for a full simulation stop.
+
 ## A film, or any page with a timeline
 
 A page that plays over time is one URL for its whole length, so a note's page
@@ -930,8 +949,10 @@ review server refuses a page that names a different project.
   source says.
 - **Strict CSP:** allow `http://127.0.0.1:<port>` in `script-src` and
   `connect-src`, in development only.
-- **Canvas / WebGL apps:** notes can only target DOM elements, so a note on a 3D
-  view pins to the `<canvas>`.
+- **Only “Canvas” appears over a model.** Load Show and tell before creating
+  the Three.js renderer. Check the [3D integration](docs/annotation-engine.md#threejs-targets)
+  for embedded scenes and custom shaders. Unsupported renderers and empty
+  space still accept precise canvas points and regions.
 
 ## How it works
 
@@ -984,8 +1005,16 @@ checks and release criteria.
 
 ## Upgrading
 
-This release uses a new public Git history. Clone it in a new directory and
-keep any existing checkout until you have finished moving your work.
+**From v0.2.0** · Update your checkout or replace the extracted package.
+Keep your project name and store. For a page with an injected loader,
+rerun `show-and-tell install path/to/my-app` with your original options.
+This replaces the loader in place so it can observe a Three.js renderer
+before the scene starts. Framework plugins get the new loader when updated.
+Restart the dev and review servers and reload open pages.
+
+**From an earlier installation** · The public repository started a new
+history at v0.2.0. Clone it in a new directory and keep your previous
+checkout until you have finished moving your work.
 
 1. Send outstanding edits and finish open rounds with your existing toolbar.
    Remove any injected loader with that version’s uninstall command before

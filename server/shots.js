@@ -234,7 +234,21 @@ export async function captureShot({ url, viewport, selectors = [], hints = null,
     await context.addInitScript(() => { window.name = 'show-and-tell-measure'; });
     const page = await context.newPage();
     if (inspection) await inspection.prepare(page);
-    const response = await page.goto(u.href, { waitUntil: 'load', timeout: inspection ? 8000 : 30000 });
+    // Chrome can reject goto for an empty error page even after delivering
+    // its response. Keep the status without repeating the request or using
+    // an error from an asset or an embedded frame.
+    let response;
+    const remember = (r) => {
+      if (r.request().isNavigationRequest() && r.frame() === page.mainFrame()) response = r;
+    };
+    page.on?.('response', remember);
+    try {
+      response = await page.goto(u.href, { waitUntil: 'load', timeout: inspection ? 8000 : 30000 });
+    } catch (error) {
+      if (!(response?.status() >= 400)) throw error;
+    } finally {
+      page.off?.('response', remember);
+    }
     // An error page is not proof: a 404, a login wall or a crashed dev server
     // would otherwise be photographed and the note closed on it.
     const status = response?.status?.() ?? 0;

@@ -12,6 +12,8 @@ import { CHROME, isElement } from './hooks.js';
 const squash = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 const cut = (s, n) => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s);
 const tagOf = (el) => String(el.localName || el.tagName || '').toLowerCase();
+const shown = (el) => el.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) !== false ||
+  el.ownerDocument?.defaultView?.getComputedStyle(el).display === 'contents';
 const SILENT = /^(script|style|noscript|template)$/;
 
 /**
@@ -19,12 +21,15 @@ const SILENT = /^(script|style|noscript|template)$/;
  * As textContent has them, because that is what pickTarget compares with; `gap`
  * puts a space between neighbours for a person ("Team For everyone else").
  */
-export function wordsOf(el, limit = 60, gap = '') {
+export function wordsOf(el, limit = 60, gap = '', visibleOnly = false) {
   if (/^(input|textarea|select)$/.test(tagOf(el))) return cut(squash(el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('name')), limit);
-  let text = '';
+  let text = '', budget = 300;
   const read = (n) => {
     for (const c of n.childNodes || []) {
-      if (text.length > limit * 3) return;
+      if (text.length > limit * 3 || (visibleOnly && --budget < 0)) return;
+      // Layer names and context describe the current slide. Keep the raw words
+      // for matching selectors against the source (describe).
+      if (visibleOnly && c.nodeType === 1 && (c.matches?.(CHROME) || !shown(c))) continue;
       if (c.nodeType === 3) text += c.data;
       else if (c.nodeType === 1 && !SILENT.test(tagOf(c)) && !/^(input|textarea|select)$/.test(tagOf(c))) { text += gap; read(c); text += gap; }
     }
@@ -39,12 +44,23 @@ export function describe(el) {
   return tagOf(el) + (words ? ` "${words}"` : '');
 }
 
-const KIND = { a: 'Link', button: 'Button', img: 'Image', picture: 'Image', svg: 'Graphic', video: 'Video', canvas: 'Canvas', p: 'Text', span: 'Text', input: 'Field', textarea: 'Field', select: 'Field', form: 'Form', nav: 'Navigation', header: 'Header', footer: 'Footer', main: 'Main content', section: 'Section', article: 'Article', aside: 'Aside', ul: 'List', ol: 'List', li: 'List item', table: 'Table', tr: 'Row', td: 'Cell', th: 'Cell', label: 'Label', dialog: 'Dialog', body: 'Whole page', div: 'Block' };
+const KIND = { a: 'Link', button: 'Button', img: 'Image', picture: 'Image', svg: 'Graphic', video: 'Video', canvas: 'Canvas', p: 'Text', span: 'Text', input: 'Field', textarea: 'Field', select: 'Field', form: 'Form', nav: 'Navigation', header: 'Header', footer: 'Footer', main: 'Main content', section: 'Section', article: 'Article', aside: 'Aside', ul: 'List', ol: 'List', li: 'List item', table: 'Table', tr: 'Row', td: 'Cell', th: 'Cell', label: 'Label', dialog: 'Dialog', body: 'Whole page', div: 'Block', iframe: 'Embedded page' };
 /** The same element for a person: “Button “Start free trial””. */
 export function labelOf(el) {
   const tag = tagOf(el), kind = /^h[1-6]$/.test(tag) ? 'Heading' : KIND[tag] || tag;
-  const words = tag === 'body' ? '' : wordsOf(el, 36, ' ');
+  const words = tag === 'body' ? '' : wordsOf(el, 36, ' ', true);
   return kind + (words ? ` “${words}”` : '');
+}
+
+/**
+ * What tells it from another of its kind in a list: `#words`, `.caption`, or its
+ * size. Not a name a build tool made up, which says nothing to a person.
+ */
+export function hintOf(el, r = pageRect(el)) {
+  const readable = (s) => /^[a-z]+([-_][a-z0-9]+)*$/i.test(s) && s.length <= 28, id = el.id || '';
+  if (readable(id)) return '#' + id;
+  const name = squash(el.getAttribute('class')).split(' ').find((c) => readable(c) && c.length > 2 && !c.startsWith('sk-'));
+  return name ? '.' + name : `${Math.round(r.width)} × ${Math.round(r.height)}`;
 }
 
 /** One step out: the parent, or the component or frame it is inside. */
@@ -90,12 +106,13 @@ export function isPinned(el) {
 }
 
 function around(el) {
-  const own = wordsOf(el, 200), before = el.previousElementSibling, after = el.nextElementSibling;
-  const side = (name, n) => { const w = n && !n.matches(CHROME) ? wordsOf(n) : ''; return w ? `[${name}: "${w}"]` : ''; };
+  const own = wordsOf(el, 200, ' ', true), before = el.previousElementSibling, after = el.nextElementSibling;
+  const side = (name, n) => { const w = n && !n.matches(CHROME) && shown(n) ? wordsOf(n, 60, ' ', true) : ''; return w ? `[${name}: "${w}"]` : ''; };
   return [side('before', before), own, side('after', after)].filter(Boolean).join(' ');
 }
 /** The name our film and game layers give a picture ("0:03.20, frame 96"), if they have one. */
 const givenName = (el) => window.__SAT_NAME__?.(el) || '';
+export const nameOf = (el) => givenName(el) || labelOf(el);
 
 /**
  * A pending note on one element. `at` is the place in the window it was left.
@@ -105,7 +122,7 @@ const givenName = (el) => window.__SAT_NAME__?.(el) || '';
 export function elementTarget(el, at) {
   const r = pageRect(el), path = selectorOf(el) || tagOf(el), pinned = isPinned(el), classes = squash(el.getAttribute('class'));
   return {
-    targetElement: el, label: givenName(el) || labelOf(el),
+    targetElement: el, label: nameOf(el),
     element: givenName(el) || describe(el), elementPath: path,
     x: Math.round((at.x / innerWidth) * 10000) / 100, y: Math.round(pinned ? at.y : at.y + scrollY),
     boundingBox: { x: Math.round(r.left), y: Math.round(r.top + scrollY), width: Math.round(r.width), height: Math.round(r.height) },

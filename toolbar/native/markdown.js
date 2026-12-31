@@ -30,6 +30,11 @@ export function toMarkdown(notes, { url = '', nameOf = () => '', detail = 'stand
     const by = nameOf(n), v = n.viewport;
     out.push(`${i + 1}. ${String(n.comment || '').trim().split(/\r?\n/).join('\n   ')}`);
     if (n.element) out.push(`   - On: ${code(n.element)}`);
+    if (n.three && !brief) {
+      const t = n.three;
+      out.push('   - Three.js: ' + code([t.scene, t.names?.join(' › '), t.kind, t.id, t.material, t.color, t.source].filter(Boolean).join(' · ')));
+      if (detail === 'developer' && t.local) out.push('   - Local point: ' + code(t.local.join(', ')));
+    }
     if (n.elementPath && !brief) out.push(`   - Selector: ${code(n.elementPath)}${n.nth ? ` (${n.nth.index} of ${n.nth.of}${n.nth.near ? `, in “${line(n.nth.near)}”` : ''})` : ''}`);
     if (n.selectedText) out.push(`   - Words: “${line(n.selectedText)}”`);
     if (v?.width && !brief) out.push(`   - Viewport: ${v.width}×${v.height}`);

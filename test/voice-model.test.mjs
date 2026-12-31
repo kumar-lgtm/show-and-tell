@@ -225,3 +225,16 @@ test('bad clocks, anchors, transcripts and editor operations fail clearly', () =
   assert.throws(() => splitPassage(p, p.passages[0].id, 0), /inside/);
   assert.throws(() => reassignPassage(p, p.passages[0].id, 'unknown'), /anchor not found/);
 });
+
+test('spoken targets on one Three.js canvas retain separate objects and hit points', () => {
+  const target = (id, x) => ({ ...element(id, '#scene'), point: { of: 'canvas', x, y: 50 },
+    three: { names: [id], kind: 'mesh', id, local: [0.123456, 0, 1], position: [0, 0, 1], way: [0] } });
+  let s = addAnchor(fresh(), target('Dial', 15), 100);
+  s = addAnchor(s, target('Switch', 90), 2200);
+  s = addAnchor(s, element('Canvas', '#scene'), 4000);
+  s = transcriptToPassages(s, [segment(500, 1100, 'Bigger.'), segment(2600, 3200, 'Brighter.'), segment(4400, 5000, 'Centre this view.')]);
+  const notes = exportNotes(s);
+  assert.deepEqual(notes.map(n => n.three?.id), ['Dial', 'Switch', undefined]);
+  assert.deepEqual(notes.map(n => n.point?.x), [15, 90, undefined]);
+  assert.equal(notes[0].three.local[0], 0.123456);
+});

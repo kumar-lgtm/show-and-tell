@@ -17,6 +17,108 @@ stay in the old store without appearing in the toolbar. Let waiting notes
 sync, free space if necessary and reload the page. Keep the site’s browser
 data until you’ve confirmed the notes in Inbox.
 
+## Review a presentation or interactive page
+
+Open the toolbar and choose **Use the page** (the pointer) to play a slide,
+open a menu or follow a link. Press the pointer again to comment. On a
+keyboard, Alt + Up and Alt + Down move from an element to its parent and back
+while writing a note.
+
+When several things overlap, open the target name above the comment. Move
+over the choices or use the arrow keys to preview each outline. Choose the
+one you meant and keep typing. Escape closes the list without clearing the
+draft.
+
+Inside a same-origin frame you can select the slide's HTML and the pictures
+behind it. Three.js can also expose the individual objects in the canvas.
+Browser-native fullscreen and frames from another origin can limit access
+to the toolbar or the contents.
+
+## Three.js targets
+
+Load the development toolbar **before creating the WebGL renderer**. If a
+previous installation added a loader line, reinstall it to get the early
+observer. The observer uses Three.js renderer announcements and the page's
+own scene and camera. It keeps no image history. It does not need a second
+copy of Three.js. For a same-origin iframe with a toolbar in its parent,
+load just the observer in the child before the scene script. Use the same
+review server and path prefix as the parent loader.
+
+```html
+<script src="http://127.0.0.1:55930/three.js"></script>
+```
+
+For ordinary meshes the project can leave its rendering code alone. A name
+makes the target readable. A stable ID helps Show and tell find it again if
+the scene is rebuilt. These are optional hints.
+
+```js
+desk.name = 'Desk'
+drawer.name = 'Top drawer'
+drawer.userData.reviewId = 'desk/top-drawer'
+drawer.userData.source = 'src/furniture.js:42'
+```
+
+- **Comment** targets the nearest tested surface. Choose the title to
+  preview a named parent, the canvas, or overlapping HTML. **Talk** saves
+  separate targets for separate points, even on the same canvas.
+- **Pause animations** holds a renderer using `setAnimationLoop`. Commenting
+  on one of its meshes holds that canvas until the comment closes. An app
+  that drives motion itself can assign `canvas.showAndTellPause = on => …`
+  to suspend and resume its own simulation and clock. Account for elapsed
+  wall time when resuming. A regular review leaves application timers alone.
+- The `three` field keeps the name path, instance index when applicable,
+  local and world hit point, available material, colour and source hints.
+  Use `feedback <name> json` for raw coordinates. The canvas selector and
+  percentage point remain available for screenshots. Browser checks on the
+  page do not replay a specific 3D pose or verify a mesh edit.
+- For a reload, use a unique review ID or a unique path of names. Keep
+  instance order stable. Ambiguous or unnamed objects use a runtime UUID.
+  Their notes remain in Inbox after reload. A hidden or missing target
+  loses its marker until it can be found again.
+- Side-by-side camera views on one canvas keep separate pins. Keep the
+  viewport layout stable across reloads. Overlapping cameras, mirrors and
+  postprocessing can make the source of a pixel ambiguous.
+- The outline follows a convex envelope or projected bounds. It can include
+  holes and occluded surfaces. Point clouds, lines, sprites, large scenes
+  beyond the picking budget and other engines may only give a canvas point.
+
+### Custom geometry and cameras
+
+CPU geometry can differ from what a vertex shader displays. To split a
+merged mesh into pieces, supply a lightweight picking scene of named meshes.
+Use the same camera, place each mesh where its visible counterpart is this
+frame, and keep its identity stable. The callback runs during picking and
+while showing pins. Reuse the scene and meshes. Do not call render inside it.
+
+```js
+// panelProxy belongs only to pickScene, never the rendered scene.
+panelProxy.name = 'Side panel'
+panelProxy.userData.reviewId = 'cabinet/side'
+renderer.domElement.showAndTellThree = () => {
+  if (!cabinetVisible) return null
+  panelProxy.position.copy(panelPosition)
+  panelProxy.quaternion.copy(panelRotation)
+  pickScene.updateMatrixWorld(true)
+  return { scene: pickScene, camera }
+}
+```
+
+The hook also receives the observed draw as its first argument when
+available. A project that already owns the camera and scene can provide them
+directly even if renderer discovery was too late. Return null while there is
+no pickable view. A thrown error or miss leaves the canvas selectable.
+
+### Choosing a target in other projects
+
+| Project | Review approach |
+| --- | --- |
+| React Three Fiber or a renderer created before the loader | If you only see Canvas, expose the current scene and camera with the hook above. Rebind on remount and give rebuilt objects stable IDs. A custom frame loop needs its own pause hook. |
+| GSAP, scroll-driven pages and slide decks | Switch to **Use the page** to navigate. Supply a [view adapter](interactive-review.md) for slide state or a [timeline](films-and-games.md) for exact playback. |
+| Storybook or embedded previews | Run the toolbar inside the preview for a separate origin. Open the preview URL directly when the parent cannot reach its contents. |
+| Canvas 2D, worker-rendered graphics or other 3D engines | Point at the picture or drag a region. The Three.js observer needs a scene in the page to identify objects. |
+| Lists that recycle their rows | Use a stable `data-anchor` on each record. Check the record again after filtering or sorting. |
+
 ## Try the sample
 
 Run `node scripts/prototype.mjs` from this checkout. Open the address printed

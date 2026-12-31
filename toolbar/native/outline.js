@@ -1,8 +1,29 @@
 /** What is being pointed at, drawn over the page: never clickable, never in its layout. */
+import { threePlace } from '../three.js';
 import { h } from './dom.js';
 import { onPage, pageRect } from '../selector.js';
 
 const edges = (r) => ({ left: r.left, top: r.top, width: r.width ?? r.right - r.left, height: r.height ?? r.bottom - r.top });
+
+// Convex outline of the projected box. For a flat tilted card this follows
+// its four edges rather than the much larger axis-aligned rectangle.
+function hull(points) {
+  const sorted = points.sort((a, b) => a.x - b.x || a.y - b.y);
+  const half = (list) => {
+    const out = [];
+    for (const p of list) {
+      while (out.length >= 2) {
+        const a = out.at(-2), b = out.at(-1);
+        if ((b.x - a.x) * (p.y - a.y) > (b.y - a.y) * (p.x - a.x)) break;
+        out.pop();
+      }
+      out.push(p);
+    }
+    out.pop();
+    return out;
+  };
+  return [...half(sorted), ...half(sorted.reverse())].map((p) => p.x.toFixed(1) + ',' + p.y.toFixed(1)).join(' ');
+}
 
 export function createOutline(root) {
   const layer = h('div', { class: 'sat-outlines', 'aria-hidden': 'true' });
@@ -35,12 +56,40 @@ export function createOutline(root) {
     groups.set(name, { nodes, again: () => show(name, kind, rects, label) });
   }
   const element = (name, kind, el, label) => show(name, kind, () => (onPage(el) ? [pageRect(el)] : []), label);
+  function object(name, canvas, t, label = '') {
+    drop(name);
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const polygon = document.createElementNS(svg.namespaceURI, 'polygon');
+    svg.setAttribute('class', 'sat-object-outline');
+    svg.dataset.kind = name;
+    svg.append(polygon);
+    layer.append(svg);
+    const group = { nodes: [svg], again: () => {} };
+    groups.set(name, group);
+    let tag, last = '';
+    function update() {
+      if (groups.get(name) !== group) return;
+      const r = threePlace(canvas, t, true);
+      const points = r ? hull(r.points) : '';
+      if (points !== last) {
+        last = points;
+        polygon.setAttribute('points', points);
+        if (label) {
+          tag?.remove();
+          tag = points && named(label, r);
+          group.nodes = tag ? [svg, tag] : [svg];
+        }
+      }
+      requestAnimationFrame(update);
+    }
+    update();
+  }
   function moved() {
     if (frame || !groups.size) return;
-    frame = requestAnimationFrame(() => { frame = 0; groups.delete('hover') && layer.querySelectorAll('[data-kind=hover],.sat-name').forEach((n) => n.remove()); for (const g of [...groups.values()]) g.again(); });
+    frame = requestAnimationFrame(() => { frame = 0; drop('hover'); for (const g of [...groups.values()]) g.again(); });
   }
   addEventListener('scroll', moved, { capture: true, passive: true });
   addEventListener('resize', moved);
   document.addEventListener('show-and-tell:insets', moved);
-  return { show, element, clear: drop, moved };
+  return { show, element, object, clear: drop, moved };
 }

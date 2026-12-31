@@ -45,6 +45,29 @@ function cleanObject(o) {
     color: /^#[\da-f]{6}$/i.test(o.color) ? o.color : undefined, source: short(o.source, 160) || undefined })) if (v !== undefined) out[k] = v;
   return out;
 }
+// A Three.js target on a regular page. Never persist the scene, object,
+// material uniforms or arbitrary userData. Local coordinates need more than
+// three decimals, particularly on a model drawn in metres at a small scale.
+export function cleanThree(value) {
+  const out = cleanObject(value);
+  const vector = (v) => Array.isArray(v) && v.length === 3 && v.every((x) => Number.isFinite(x) && Math.abs(x) <= 1e12);
+  if (!out?.way?.length || !vector(value.local) || !vector(value.position)) return;
+  out.local = value.local.map((x) => +x.toPrecision(9));
+  if (Array.isArray(value.view) && value.view.length === 2 && value.view.every((n) => Number.isFinite(n) && n >= 0 && n <= 1)) {
+    out.view = value.view.map((n) => +n.toPrecision(9));
+  }
+  for (const [key, limit] of [['id', 120], ['scene', 80], ['material', 80], ['shape', 80], ['session', 80]]) {
+    const v = short(value[key], limit);
+    if (v) out[key] = v;
+  }
+  if (vector(value.triangle) && value.triangle.every((v) => Number.isInteger(v) && v >= 0) &&
+      vector(value.weights) && value.weights.every((v) => v >= 0 && v <= 1) && Math.abs(value.weights.reduce((a, b) => a + b) - 1) < 1e-5) {
+    out.triangle = value.triangle;
+    out.weights = value.weights.map((x) => +x.toPrecision(9));
+  }
+  return out;
+}
+
 /** Plain values only, three levels deep and small: it is printed to an agent and handed back to the game. */
 export function cleanState(value, deep = 0) {
   if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
@@ -68,8 +91,11 @@ const things = (g) => {
 };
 
 export function spotRows(a) {
-  const game = cleanGame(a.game);
-  return [...placeRows(a), ...(game ? [
+  const game = cleanGame(a.game), three = cleanThree(a.three);
+  return [...placeRows(a), ...(three ? [
+    ['3D object', [three.scene, things({ object: three }), three.id && 'id ' + three.id, three.material].filter(Boolean).join(' · ')],
+    ['local point', three.local.join(', ')],
+    ...(three.source ? [['source', three.source]] : [])] : []), ...(game ? [
     ['game', `stopped ${(game.played ?? 0).toFixed(1)} s into this run`],
     ...(game.object ? [['object', things(game)]] : []), ...(game.object?.source ? [['source', game.object.source]] : []),
     ...(game.state ? [['state', JSON.stringify(game.state)]] : [])] : [])];

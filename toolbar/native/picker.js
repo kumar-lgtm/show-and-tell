@@ -1,3 +1,4 @@
+import { hasThree, holdThree, threeAt } from '../three.js';
 /**
  * Pointing at the page.
  *
@@ -17,6 +18,8 @@
  */
 import { inChrome, isElement } from './hooks.js';
 import { onLetter } from './target.js';
+import { pictureUnder } from '../picture.js';
+import { spotAt } from '../point.js';
 import { pagePoint, pageRect, watchFrames } from '../selector.js';
 
 const FAR = 6;
@@ -25,10 +28,9 @@ const REST = ['mousedown', 'mouseup', 'dblclick', 'touchstart', 'touchend'];
 export function createPicker({ active, yields, onElement, onWords, onBox, onDraw, onHover }) {
   let press = null, refused = false, trailing = 0, hover = null, frame = 0, last = null;
   const mine = (e) => (active() || performance.now() < trailing) && !inChrome(e);
-  const hit = (e) => {
-    const first = e.composedPath().find(isElement);
-    return window.__SAT_VISIBLE_TARGET__?.(first, e.clientX, e.clientY) || first;
-  };
+  // A path is empty once its event is over, so what `hit` needs is read first.
+  const under = (e) => ({ first: e.composedPath().find(isElement), x: e.clientX, y: e.clientY });
+  const hit = ({ first, x, y }) => pictureUnder(window.__SAT_VISIBLE_TARGET__?.(first, x, y) || first, x, y);
   const dragging = (on) => { window.__SAT_POINTER_DRAG__ = on; };
   const rectOf = (p, at) => ({ left: Math.min(p.x, at.x), top: Math.min(p.y, at.y), right: Math.max(p.x, at.x), bottom: Math.max(p.y, at.y) });
 
@@ -38,14 +40,17 @@ export function createPicker({ active, yields, onElement, onWords, onBox, onDraw
     e.stopPropagation();
     // A note with words in it is on screen: this press may not throw it away.
     if (!yields()) { refused = true; press = null; return; }
-    const at = pagePoint(e), touch = e.pointerType === 'touch';
-    press = { id: e.pointerId, x: at.x, y: at.y, el: hit(e), touch, words: !touch && !e.shiftKey && onLetter(e), moved: false, doc: e.view?.document || document };
-    setHover(null);
+    const at = pagePoint(e), touch = e.pointerType === 'touch', el = hit(under(e));
+    press = { id: e.pointerId, x: at.x, y: at.y, el, spot: spotAt(el, e.clientX, e.clientY), touch, words: !touch && !e.shiftKey && onLetter(e), moved: false, doc: e.view?.document || document };
+    press.spot.objects = threeAt(el, press.spot.points.get(el));
+    if (press.spot.objects.length) holdThree(el, true, 'pointer');
+    leave();
   }
   function move(e) {
     if (press && e.pointerId === press.id) {
       const at = pagePoint(e);
       if (!press.moved && Math.hypot(at.x - press.x, at.y - press.y) <= FAR) return;
+      if (!press.moved && press.spot.objects.length) holdThree(press.el, false, 'pointer');
       press.moved = true;
       if (press.touch || press.words) return;
       e.stopPropagation(); dragging(true);
@@ -53,25 +58,33 @@ export function createPicker({ active, yields, onElement, onWords, onBox, onDraw
       return;
     }
     if (e.pointerType === 'touch') return;
-    last = active() && !inChrome(e) ? hit(e) : null;
-    if (!frame) frame = requestAnimationFrame(() => { frame = 0; setHover(last); });
+    last = active() && !inChrome(e) ? under(e) : null;
+    // Many moves a frame, and each look can cost a layout: once a frame, at the newest place.
+    if (!frame) frame = requestAnimationFrame(() => { frame = 0; setHover(last && active() ? hit(last) : null); });
   }
-  function setHover(el) { if (el === hover) return; hover = el; onHover(el); }
+  function setHover(el) { if (el === hover && !hasThree(el)) return; hover = el; onHover(el, last); }
+  /** Nothing is hovered, nor will be by a look still to come. */
+  function leave() { last = null; setHover(null); }
   function up(e) {
     if (refused) { trailing = performance.now() + 400; e.stopPropagation(); return; }
     if (!press || e.pointerId !== press.id) return;
     const p = press, at = pagePoint(e);
-    cancel(); e.stopPropagation();
+    press = null; dragging(false); onDraw(null); e.stopPropagation();
     trailing = performance.now() + 400; // the click that follows this press is part of it
-    if (!p.moved) { if (p.el) onElement(p.el, at); return; }
+    if (!p.moved) {
+      try { if (p.el) onElement(p.el, p.spot.objects.length ? { x: p.x, y: p.y } : at, p.spot); }
+      finally { if (p.spot.objects.length) holdThree(p.el, false, 'pointer'); }
+      return;
+    }
     if (p.touch) return;
-    if (!p.words) { const r = rectOf(p, at); if (r.right - r.left > FAR && r.bottom - r.top > FAR) onBox(r); return; }
+    if (!p.words) { const r = rectOf(p, at); if (r.right - r.left > FAR && r.bottom - r.top > FAR) onBox(r, p.spot); return; }
     const picked = p.doc.getSelection();
     if (picked?.rangeCount && !picked.isCollapsed) onWords(picked.getRangeAt(0).cloneRange(), picked.toString(), p.doc);
   }
   /** Forget a press that is under way. Returns whether there was one. */
   function cancel() {
     const was = !!press;
+    if (press?.spot.objects.length) holdThree(press.el, false, 'pointer');
     press = null; dragging(false); onDraw(null);
     return was;
   }
@@ -84,13 +97,13 @@ export function createPicker({ active, yields, onElement, onWords, onBox, onDraw
   function click(e) {
     if (!e.isTrusted || !mine(e) || e.button > 0) return;
     e.preventDefault(); e.stopPropagation();
-    if (e.detail !== 0 || e.pointerType === 'touch' || performance.now() < trailing || !active()) return;
-    // No press before it: Enter or Space on what has focus.
+    if (e.detail !== 0 || e.pointerType || !active()) return;
+    // Enter or Space on what has focus. An earlier mouse press must not delay a keyboard click.
     const el = e.composedPath().find(isElement), r = pageRect(el);
     if (yields()) onElement(el, { x: r.left + r.width / 2, y: r.top + r.height / 2 });
   }
   const still = (e) => { if (active() && !inChrome(e) && !press?.words) e.preventDefault(); };
-  const gone = (e) => { if (!e.relatedTarget) setHover(null); };
+  const gone = (e) => { if (!e.relatedTarget) leave(); };
 
   function listen(doc) {
     const on = [['pointerdown', down], ['pointermove', move], ['pointerup', up], ['pointercancel', cancel], ['click', click], ['dragstart', still], ['selectstart', still], ['mouseout', gone], ...REST.map((t) => [t, rest])];
@@ -98,5 +111,5 @@ export function createPicker({ active, yields, onElement, onWords, onBox, onDraw
     return () => { for (const [t, fn] of on) doc.removeEventListener(t, fn, true); };
   }
   const stop = [listen(document), watchFrames(listen)];
-  return { cancel, clear: () => { last = null; setHover(null); }, get drawing() { return !!press; }, destroy: () => { cancel(); for (const s of stop) s(); } };
+  return { cancel, clear: leave, get drawing() { return !!press; }, destroy: () => { cancel(); for (const s of stop) s(); } };
 }

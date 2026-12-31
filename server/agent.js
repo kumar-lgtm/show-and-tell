@@ -131,10 +131,11 @@ export function openProject(rawName, { src = process.cwd(), create = false } = {
   function pointers(a) {
     const rows = [];
     let found = [];
-    // A thing in a game is found by what the code calls it.
-    for (const n of [...(a.game?.object?.names || [])].reverse()) { const list = n.length >= 3 ? hits(n) : []; if (list.length) { rows.push(['find', `${fmt(list)} (“${n}”)`]); break; } }
+    // Scene objects are found by what the source calls them.
+    const object = a.three || a.game?.object;
+    for (const n of [...(object?.names || [])].reverse()) { const list = n.length >= 3 ? hits(n) : []; if (list.length) { rows.push(['find', `${fmt(list)} (“${n}”)`]); break; } }
     // Nothing named: the colour it was given in the code is often the only trace.
-    const paint = a.game?.object?.color?.slice(1);
+    const paint = object?.color?.slice(1);
     if (paint && !rows.length && !/^(.)\1{5}$/.test(paint)) { const list = hits(paint, { loose: true }); if (list.length) rows.push(['find', `${fmt(list)} (its colour, ${paint})`]); }
     if (a.sourceFile) rows.push(['source', a.sourceFile]);
     if (a.reactComponents) rows.push(['component', a.reactComponents]);

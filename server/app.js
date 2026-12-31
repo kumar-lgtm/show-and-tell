@@ -25,6 +25,7 @@ import { createFreshness } from './freshness.js';
 import { shotFile, storeShot } from './shots.js';
 import { openProject } from './agent.js';
 import { bundleResponse } from './bundle.js';
+import { threeObserverScript } from './three-observe.js';
 import { keyGuardScript } from './key-guard.js';
 import { managedLocalTranscriber } from './voice-local.js';
 
@@ -120,7 +121,7 @@ export function createReviewApp({ name, base, origins = [], config = {}, hosts, 
 
   // Order is load-bearing: the keyboard guard (key-guard.js) ahead of the page's own
   // scripts, then config, bridge and the bundle.
-  const loader = `${keyGuardScript()}
+  const loader = `${keyGuardScript()}${threeObserverScript()}
 (function(){
 if (window.__SAT_PROJECT__) return; window.__SAT_PROJECT__ = ${JSON.stringify(name)};
 ${isolate}
@@ -200,6 +201,7 @@ document.head.appendChild(s);
     try {
       const url = new URL(req.url, 'http://127.0.0.1');
       if (path === '/' || path === '') return send(res, 200, remote ? { ok: true, name } : { ok: true, name, origin: [...allowed], bundle: bundlePath(), store: STORE });
+      if (path === '/three.js') return send(res, 200, threeObserverScript(), 'text/javascript');
       if (path === '/loader.js') {
         // The page names the project it was installed for (`/loader.js?name=…`).
         // Another project's server on this port must not take its notes. 200 with

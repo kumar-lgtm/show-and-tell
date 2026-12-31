@@ -3,6 +3,7 @@
  * session; it never touches the page, starts a microphone or stores audio.
  * Times are milliseconds on the recording clock, not wall-clock time.
  */
+import { cleanThree, cleanPoint } from '../server/spot.js';
 import { voiceSentences } from '../server/voice-transcript.js';
 
 export const VOICE_VERSION = 1;
@@ -205,6 +206,10 @@ export function addAnchor(session, input, tMs) {
   const kind = input.kind;
   const anchor = { kind, label: kind === 'general' ? 'General' : text(input.label || (kind === 'region' ? 'Region' : ''), 'target label', 160), page, viewport };
   if (kind === 'element') anchor.selector = text(input.selector, 'selector');
+  if (kind === 'element' && input.three) {
+    const three = cleanThree(input.three), point = cleanPoint(input.point);
+    if (three && point?.of === 'canvas') Object.assign(anchor, { three, point });
+  }
   if (kind === 'region' || input.rect != null) anchor.rect = rectValue(input.rect);
   const image = imageValue(input.image);
   if (image != null && kind !== 'region') throw new TypeError('only region anchors carry an image');
@@ -216,7 +221,9 @@ export function addAnchor(session, input, tMs) {
   if (input.reviewContext) anchor.reviewContext = copy(input.reviewContext);
   const sameView = (a) => JSON.stringify(a.reviewContext?.view) === JSON.stringify(anchor.reviewContext?.view);
   const sameViewport = (a) => JSON.stringify(a.viewport) === JSON.stringify(viewport);
-  const existing = kind === 'region' ? null : next.anchors.find((a) => a.kind === kind && a.page === page && sameView(a) && sameViewport(a) && (kind === 'general' || a.selector === anchor.selector));
+  // Two spoken points on the same canvas may be different objects or
+  // different parts of one object. Keep each press, like a drawn region.
+  const existing = kind === 'region' || anchor.three ? null : next.anchors.find((a) => !a.three && a.kind === kind && a.page === page && sameView(a) && sameViewport(a) && (kind === 'general' || a.selector === anchor.selector));
   if (existing) anchor.id = existing.id;
   else { anchor.id = `${next.id}:a${next.anchors.length}`; next.anchors.push(anchor); }
   next.events.push({ id: `${next.id}:e${next.events.length}`, type: 'anchor', tMs, anchorId: anchor.id, page });
@@ -356,6 +363,7 @@ export function exportNotes(session) {
       ...(passage.timingApproximate ? { timingApproximate: true } : {}) };
     const id = `voice:${passage.id}`;
     const note = { id, clientId: id, kind: 'voice', comment: passage.text, element: anchor.kind === 'general' ? 'Page feedback' : anchor.label,
+      ...(anchor.three ? { three: copy(anchor.three), point: copy(anchor.point) } : {}),
       elementPath: anchor.selector || '', url: anchor.page, viewport: copy(anchor.viewport),
       ...(session.reviewer ? { reviewer: session.reviewer } : {}), timestamp: session.startedAt + passage.startMs, voice };
     // Where the film was when this passage began; the caller adds what was on screen then (playhead.js).

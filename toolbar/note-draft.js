@@ -16,7 +16,7 @@ const kept = new Map();
 let open = null; // {about, key, text}: the popup on screen and what it opened with
 
 const box = (b) => (b ? [b.x, b.y, b.width, b.height].map(Math.round).join(',') : '');
-const keyOf = (a, editing) => pageKey() + '|' + (editing ? 'note ' + a.id : a.targetElement ? a.elementPath + '|' + (a.selectedText || '') : box(a.boundingBox));
+const keyOf = (a, editing) => pageKey() + '|' + (editing ? 'note ' + a.id : a.targetElement ? a.elementPath + '|' + (a.three ? JSON.stringify([a.three.scene, a.three.id || a.three.way, a.three.instance]) : a.selectedText || '') : box(a.boundingBox));
 
 /** The words a popup opens with. Asked on every render, so the answer holds while it is the same popup. */
 function opening(about, editing = false) {

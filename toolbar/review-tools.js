@@ -310,6 +310,7 @@ ${keysCSS}
   });
   const toast = document.createElement('div'); toast.className = 'toast'; toast.hidden = true; toast.setAttribute('role','alert'); ui.root.append(toast);
   let toastTimer = null;
+  const pageHint = document.createTextNode('Clicks go to the page. Press the pointer again to comment.');
   // `fail`: something the reviewer made was lost or not saved. Only that is red.
   function showToast(node, ms = 5000, fail = false) {
     toast.replaceChildren(node); toast.hidden = false; toast.classList.toggle('fail', fail);
@@ -419,7 +420,7 @@ ${keysCSS}
   function setMode(key) {
     if (key !== 'comment' && key !== currentMode() && !popupYields()) return;
     setMore(false); setSheet(false); native()?.stopArrange();
-    // Choosing any tool takes clicks back from the page (More › Use the page).
+    // Choosing any tool takes clicks back from the page (Use the page).
     if (native()?.usingPage) native().usePage(false);
     // Talk's setup panel closes on any other mode, and on Talk again (voice.js
     // close). A recording keeps going: it has its own Stop.
@@ -433,6 +434,16 @@ ${keysCSS}
     if (editMode?.active) editMode.toggle(false);
     tweak()?.toggle(key === 'tweak');
     updateButtons();
+  }
+  // Clicks go to the page with the bar still open: to open a menu, sign in, move
+  // a step on. The bar's own button and More both come here; again is Comment.
+  function togglePage() {
+    if (native()?.usingPage) { setMode('comment'); return; }
+    if (!native() || !popupYields()) return;
+    // Talk decides who gets clicks while it records, so this would do nothing.
+    if (window.__SAT_VOICE_RECORDING__) { showToast(document.createTextNode('Stop recording first, or choose Interact in Talk to use the page.'), 3600); return; }
+    setMode('comment'); native().usePage(true); updateButtons();
+    showToast(pageHint, 2400);
   }
   const barOpen = () => !!document.querySelector('[data-sat-toolbar] .sat-shell.expanded');
   // What each key does while the bar is open. Which key that is, and whether a
@@ -458,6 +469,13 @@ ${keysCSS}
     });
   }
   setCommands({
+    // Escape in a same-origin frame doesn't bubble to the top document.
+    closePanel() {
+      if (more || sheetOpen) { setMore(false); setSheet(false); return true; }
+      if (native()?.flow.state.settings) { native().flow.set({ settings: false }); return true; }
+      if (mode) { open(null, { keepFocus: true }); return true; }
+      return false;
+    },
     comment: byKey('comment'), voice: byKey('voice'), edit: byKey('edit'), tweak: byKey('tweak'),
     // Focus goes with it: Cmd or Ctrl Enter sends only from the inbox.
     inbox: () => { const b = dock?.querySelector('[data-review=inbox]'); b?.focus({ preventScroll: true }); b?.click(); },
@@ -519,10 +537,12 @@ ${keysCSS}
     }
     const pick = make(cls + ' sk-mode-pick', 'mode', 'Change mode'); pick.setAttribute('aria-haspopup','menu'); pick.setAttribute('aria-expanded','false');
     pick.onclick = e => { e.stopPropagation(); if (!sheetOpen && !popupYields()) return; setSheet(!sheetOpen); };
+    const page = make(cls, 'page', 'Use the page'); page.setAttribute('aria-pressed','false');
+    page.onclick = e => { e.stopPropagation(); togglePage(); };
     const divider = document.createElement('span'); divider.className = 'sk-divider'; divider.setAttribute('aria-hidden','true');
     const inbox = make(cls, 'inbox', 'Feedback inbox'); inbox.setAttribute('aria-pressed','false');
     inbox.onclick = e => { e.stopPropagation(); if (!inInbox() && !popupYields()) return; setMore(false); setSheet(false); open(inInbox() ? null : 'inbox'); };
-    dock.append(modes, pick, divider, inbox);
+    dock.append(modes, pick, page, divider, inbox);
     dockEnd = markChrome(document.createElement('div')); dockEnd.className = 'sk-review-controls sk-review-end';
     const moreButton = make(cls, 'more', 'More tools'); moreButton.setAttribute('aria-haspopup','menu'); moreButton.setAttribute('aria-expanded','false');
     moreButton.onclick = e => { e.stopPropagation(); if (!more && !popupYields()) return; setSheet(false); setMore(!more); };
@@ -658,7 +678,7 @@ ${keysCSS}
     if (keyboardHint()) paintTip(tipFor);
     else hideTip();
   }, { passive: true, capture: true });
-  // The component's own tooltips ("Exit Esc") open on hover at z 100001, under
+  // The component's own tooltips ("Exit Esc") open on hover under
   // every layer of ours. More, Talk's setup or its dock opening over a tooltip
   // the pointer rests on left an empty dark tab poking out past the layer
   // (UX review 6, N1). While a wrapper is hovered, each frame asks what is on
@@ -737,7 +757,8 @@ ${keysCSS}
     }
   }
   document.addEventListener('show-and-tell:keys-change', () => { paintShortcuts(); if (mode === 'keys') render(); });
-  const barTool = label => document.querySelector(`[data-sat-toolbar] .sat-controls button[aria-label="${label}"]`);
+  // The component's own tools only: the dock has a Use the page of its own.
+  const barTool = label => document.querySelector(`[data-sat-toolbar] .sat-controls .sat-tool>button[aria-label="${label}"]`);
   function item(parent, iconKey, label, action, { key = '', value = '', danger = false, checked = null, hint = '' } = {}) {
     const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', checked === null ? 'menuitem' : 'menuitemradio');
     if (checked !== null) b.setAttribute('aria-checked', String(checked));
@@ -761,12 +782,7 @@ ${keysCSS}
     item(menu, name === 'desktop' ? 'viewport' : 'viewport-' + name, 'Viewport', () => { setMore(false); open('viewport'); }, { value: name[0].toUpperCase() + name.slice(1) });
     // On is a state (shown everywhere); the letter is a key hint (hidden on touch).
     if (barTool('Layout mode')) item(menu, 'layout', 'Layout moves', proxy('Layout mode'), on('Layout mode') ? { value: 'On' } : { key: keyFor('layout') });
-    // Clicks go to the page with the bar still open: to open a menu, sign in, move a step on.
-    if (barTool('Use the page')) item(menu, 'page', 'Use the page', () => {
-      if (!on('Use the page') && currentMode() !== 'comment') setMode('comment');
-      setMore(false); barTool('Use the page').click(); updateButtons();
-      if (native()?.usingPage) showToast(document.createTextNode('Clicks go to the page. Choose Comment to leave notes again.'), 3600);
-    }, on('Use the page') ? { value: 'On' } : {});
+    if (native()) item(menu, 'page', 'Use the page', () => { setMore(false); togglePage(); }, native().usingPage ? { value: 'On' } : {});
     if (barTool('Pause animations')) item(menu, 'pause', 'Pause animations', proxy('Pause animations'), on('Pause animations') ? { value: 'On' } : { key: keyFor('pause') });
     if (window.__SAT_CRITIQUE__?.runChecks) item(menu, 'checks', 'Run checks', () => { setMore(false); window.__SAT_CRITIQUE__.runChecks(); });
     // Use the live marker state for both labels.
@@ -806,7 +822,7 @@ ${keysCSS}
   function buildSheet() {
     sheet.replaceChildren();
     const cur = currentMode();
-    for (const m of MODES) if (modeAvailable(m) && (m.key !== 'edit' || editMode)) item(sheet, m.key, m.name, () => setMode(m.key), { hint: m.hint, checked: cur === m.key });
+    for (const m of MODES) if (modeAvailable(m) && (m.key !== 'edit' || editMode)) item(sheet, m.key, m.name, () => setMode(m.key), { hint: m.hint, checked: cur === m.key && !native()?.usingPage });
   }
   function placeMenu(el) {
     const r = toolbarShell()?.getBoundingClientRect(); if (!r?.width) return;
@@ -841,7 +857,7 @@ ${keysCSS}
     const back = !next && sheet.contains(ui.root.activeElement);
     sheetOpen = next; if (sheetOpen) { buildSheet(); hideTip(); }
     sheetSlot.want(sheetOpen, { bump: true }); syncMenus();
-    if (sheetOpen && sheetSlot.visible) { placeMenu(sheet); sheet.querySelector('[aria-checked=true]')?.focus(); }
+    if (sheetOpen && sheetSlot.visible) { placeMenu(sheet); (sheet.querySelector('[aria-checked=true]') || sheet.querySelector('button'))?.focus(); }
     if (back) focusFirst(dock?.querySelector('[data-review=mode]'));
   }
   function move(x,y) {
@@ -927,7 +943,7 @@ ${keysCSS}
     /* A stable row: changing mode never moves the next target. The selected
        icon has an inset outline, a fill and a name on hover or focus. */
     .sk-modes button .sk-label{display:none}
-    .sk-modes button[aria-pressed=true]{box-shadow:inset 0 0 0 1.25px #FF5436}
+    .sk-modes button[aria-pressed=true],.sk-review-controls [data-review=page][aria-pressed=true]{box-shadow:inset 0 0 0 1.25px #FF5436}
     .sk-review-controls button[aria-expanded=true]{background:rgba(128,128,128,.21)!important}
     [data-sat-toolbar] .sk-review-controls button>svg{stroke-width:1.8}
     [data-sat-theme=light] [data-sat-toolbar] .sk-review-controls button:not(:disabled):not([aria-pressed=true]){color:rgba(29,26,47,.74)!important}
@@ -976,6 +992,9 @@ ${keysCSS}
       [data-sat-theme=light] .sk-review-controls .sk-mode-pick{color:rgba(0,0,0,.75)!important}
     }
     [data-sat-toolbar] .sk-mode-pick .sk-label + svg{width:12px;height:14px;opacity:.78}
+    /* Narrowest phones: the mode keeps its name and gives up its two icons, so
+       Use the page fits. Under 301px the name goes instead, and its icon is back. */
+    @media(min-width:301px) and (max-width:350px){.sk-review-controls .sk-mode-pick>svg{display:none}}
     @media(max-width:306px){.sk-review-controls .sk-mode-pick .sk-label + svg{display:none}}
     @media(max-width:300px){.sk-review-controls .sk-mode-pick .sk-label{display:none}}
     @media(prefers-reduced-motion:reduce){
@@ -1012,8 +1031,13 @@ ${keysCSS}
     const cur = currentMode();
     for (const m of MODES) { const b = q(`[data-mode=${m.key}]`); if (!b) continue; b.hidden = !modeAvailable(m); b.setAttribute('aria-pressed', String(cur === m.key && !(m.key === 'comment' && (native()?.usingPage || native()?.arranging)))); }
     const now = MODES.find(m => m.key === cur);
-    const pick = q('[data-review=mode]'); if (label(pick, cur, now.name)) pick.insertAdjacentHTML('beforeend', svg('updown'));
-    pick.setAttribute('aria-label', `Mode: ${now.name}. Change mode`); pick.dataset.tip = 'Change mode';
+    const paging = !!native()?.usingPage, page = q('[data-review=page]');
+    // The mode hint must never cover the next comment or its Add button.
+    if (!paging && toast.firstChild === pageHint) toast.hidden = true;
+    page.setAttribute('aria-pressed', String(paging));
+    page.dataset.tip = paging ? 'Using the page. Press to comment again' : 'Use the page: click and type in it';
+    const pick = q('[data-review=mode]'); if (label(pick, paging ? 'page' : cur, paging ? 'Page' : now.name)) pick.insertAdjacentHTML('beforeend', svg('updown'));
+    pick.setAttribute('aria-label', `Mode: ${paging ? 'Use the page' : now.name}. Change mode`); pick.dataset.tip = 'Change mode';
     sizePick(pick);
     const badge = (b,n) => { let el = b.querySelector('.sk-badge'); if (n && !el) { el = document.createElement('span'); el.className = 'sk-badge'; b.append(el); } if (el) { if (n) el.textContent = n > 99 ? '99+' : String(n); else el.remove(); } };
     const inbox = q('[data-review=inbox]'); inbox.setAttribute('aria-pressed', String(inInbox()));
@@ -1098,6 +1122,8 @@ ${keysCSS}
     if (!hand && Math.abs(v.right - (innerWidth - 20)) > 1) move(innerWidth - 20 - off - v.width, r.top);
     else if (v.left < 11 || v.right > innerWidth - 11 || r.top < 11 || r.bottom > innerHeight - 11) move(r.left, r.top);
   }
+  // The mode's icons come and go with the screen's width, and the bar with them.
+  addEventListener('resize', () => requestAnimationFrame(sizeBar));
   setInterval(() => { if (document.visibilityState === 'visible') { sizeBar(); settleBar(); } }, 400);
   const observer = new MutationObserver(attachDock); observer.observe(document.body,{childList:true,subtree:true}); attachDock();
   // Focus in the list survives every re-render (F-Answer): it is kept by row
@@ -1266,8 +1292,9 @@ ${keysCSS}
     const kit = bar.closest('body > *');
     let top = Infinity;
     for (let x = v.left + 4; x < v.right; x += Math.min(16, Math.max(4, (v.width - 8) / 3))) for (const y of [v.top + 4, v.top + v.height / 2, v.bottom - 4]) {
-      const hit = document.elementFromPoint(x, y);
-      if (!hit || bar.contains(hit) || kit?.contains(hit) || panel.contains(hit)) continue;
+      // The bar also has to move when it is the one covering a fixed control.
+      const hit = document.elementsFromPoint(x, y).find(n => !kit?.contains(n) && !panel.contains(n) && !n.closest('[data-feedback-toolbar]'));
+      if (!hit) continue;
       // Pinned by the page: fixed, or sticky (a scroll-pinned hero whose CTA
       // sits where the bar does stays under it for the whole pinned scroll).
       let el = hit; while (el && el !== document.body && el !== document.documentElement && !/^(fixed|sticky)$/.test(getComputedStyle(el).position)) el = el.parentElement;
