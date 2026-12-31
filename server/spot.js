@@ -45,6 +45,17 @@ function cleanObject(o) {
     color: /^#[\da-f]{6}$/i.test(o.color) ? o.color : undefined, source: short(o.source, 160) || undefined })) if (v !== undefined) out[k] = v;
   return out;
 }
+// Only a short semantic id, label and normalized hit point travel with a part.
+export function cleanSurface(value) {
+  if (!value || !['2d', 'part', 'frame', 'component'].includes(value.kind)) return;
+  const id = short(value.id, 120), label = short(value.label, 80);
+  if (!label || !id || !Array.isArray(value.local) || value.local.length !== 2 ||
+      !value.local.every((n) => Number.isFinite(n) && n >= 0 && n <= 1)) return;
+  const source = short(value.source, 160);
+  return { kind: value.kind, id, label, local: value.local.map((n) => +n.toPrecision(7)),
+    ...(source ? { source } : {}), ...(/^#[a-f0-9]{6}$/i.test(value.color) ? { color: value.color } : {}) };
+}
+
 // A Three.js target on a regular page. Never persist the scene, object,
 // material uniforms or arbitrary userData. Local coordinates need more than
 // three decimals, particularly on a model drawn in metres at a small scale.
@@ -91,8 +102,11 @@ const things = (g) => {
 };
 
 export function spotRows(a) {
-  const game = cleanGame(a.game), three = cleanThree(a.three);
-  return [...placeRows(a), ...(three ? [
+  const game = cleanGame(a.game), three = cleanThree(a.three), surface = cleanSurface(a.surface);
+  return [...placeRows(a), ...(surface ? [
+    ['target', [surface.kind, surface.label, surface.id, surface.color].filter(Boolean).join(' · ')],
+    ['local point', surface.local.map((n) => +(100*n).toFixed(2) + '%').join(', ')],
+    ...(surface.source ? [['source', surface.source]] : [])] : []), ...(three ? [
     ['3D object', [three.scene, things({ object: three }), three.id && 'id ' + three.id, three.material].filter(Boolean).join(' · ')],
     ['local point', three.local.join(', ')],
     ...(three.source ? [['source', three.source]] : [])] : []), ...(game ? [

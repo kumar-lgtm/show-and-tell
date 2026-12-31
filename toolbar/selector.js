@@ -30,7 +30,9 @@ export function visibleTarget(hit, x, y) {
  */
 export const SCOPE = " >>> ";
 // Attributes people put there to find an element again.
-const STABLE = ["data-testid", "data-test-id", "data-test", "data-cy", "data-qa", "data-anchor", "data-item", "data-item-id", "data-id", "data-key"];
+export const RECORD_KEYS = ['data-anchor','data-item-id','data-record-id','data-row-key','data-row-id','data-key','data-id','data-item'];
+export const recordPath = (path) => typeof path === 'string' && RECORD_KEYS.some(k => path.includes('[' + k + '='));
+const STABLE = ["data-testid", "data-test-id", "data-test", "data-cy", "data-qa", ...RECORD_KEYS];
 // React's useId, and what is built from it: a different one on the next load.
 const GENERATED = /:r[0-9a-z]*:|«r[0-9a-z]*»|_r_[0-9a-z]+_/i;
 const esc = (s) => (typeof CSS === "undefined" ? String(s) : CSS.escape(s));
@@ -60,8 +62,34 @@ function anchorOf(el, root) {
   return "";
 }
 
+// A virtual row may keep its DOM id while switching records. Prefer the
+// record over ids on the pool slot and its controls, even deep in a card.
+function recordSelector(node, root) {
+  if (!root?.querySelectorAll) return '';
+  const trail = [];
+  for (let el = node; el?.nodeType === 1 && !isPage(el) && trail.length <= 20; el = el.parentElement) {
+    for (const key of RECORD_KEYS) {
+      const value = el.getAttribute?.(key);
+      if (!value || value.length > 80 || GENERATED.test(value)) continue;
+      const prefix = tagOf(el) + '[' + key + '=' + esc(value) + ']';
+      if (matches(root, prefix) !== 1) continue;
+      const parts = [prefix];
+      for (const child of trail.reverse()) {
+        const tag = child.id ? tagOf(child) : cssName(child);
+        const peers = [...child.parentElement.children].filter(n => n.localName === child.localName);
+        parts.push(tag + (peers.length > 1 ? ':nth-of-type(' + (peers.indexOf(child)+1) + ')' : ''));
+      }
+      return parts.join(' > ');
+    }
+    trail.push(el);
+  }
+  return '';
+}
+
 /** The readable path inside one root. */
 function localPath(node, root) {
+  const record = recordSelector(node, root);
+  if (record) return record;
   const parts = [];
   let el = node;
   for (let depth = 0; el && el.nodeType === 1 && depth < 4; depth++, el = el.parentElement) {

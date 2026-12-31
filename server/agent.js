@@ -132,7 +132,7 @@ export function openProject(rawName, { src = process.cwd(), create = false } = {
     const rows = [];
     let found = [];
     // Scene objects are found by what the source calls them.
-    const object = a.three || a.game?.object;
+    const object = a.three || a.game?.object || (a.surface && { names: [a.surface.label, a.surface.id], color: a.surface.color });
     for (const n of [...(object?.names || [])].reverse()) { const list = n.length >= 3 ? hits(n) : []; if (list.length) { rows.push(['find', `${fmt(list)} (“${n}”)`]); break; } }
     // Nothing named: the colour it was given in the code is often the only trace.
     const paint = object?.color?.slice(1);

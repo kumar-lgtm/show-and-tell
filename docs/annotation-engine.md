@@ -64,7 +64,7 @@ drawer.userData.source = 'src/furniture.js:42'
   separate targets for separate points, even on the same canvas.
 - **Pause animations** holds a renderer using `setAnimationLoop`. Commenting
   on one of its meshes holds that canvas until the comment closes. An app
-  that drives motion itself can assign `canvas.showAndTellPause = on => …`
+  that manages its own clock can assign `canvas.showAndTellPause = on => …`
   to suspend and resume its own simulation and clock. Account for elapsed
   wall time when resuming. A regular review leaves application timers alone.
 - The `three` field keeps the name path, instance index when applicable,
@@ -109,15 +109,123 @@ available. A project that already owns the camera and scene can provide them
 directly even if renderer discovery was too late. Return null while there is
 no pickable view. A thrown error or miss leaves the canvas selectable.
 
-### Choosing a target in other projects
+## Moving and embedded projects
 
-| Project | Review approach |
-| --- | --- |
-| React Three Fiber or a renderer created before the loader | If you only see Canvas, expose the current scene and camera with the hook above. Rebind on remount and give rebuilt objects stable IDs. A custom frame loop needs its own pause hook. |
-| GSAP, scroll-driven pages and slide decks | Switch to **Use the page** to navigate. Supply a [view adapter](interactive-review.md) for slide state or a [timeline](films-and-games.md) for exact playback. |
-| Storybook or embedded previews | Run the toolbar inside the preview for a separate origin. Open the preview URL directly when the parent cannot reach its contents. |
-| Canvas 2D, worker-rendered graphics or other 3D engines | Point at the picture or drag a region. The Three.js observer needs a scene in the page to identify objects. |
-| Lists that recycle their rows | Use a stable `data-anchor` on each record. Check the record again after filtering or sorting. |
+Open **Comment** to pick. Select the name above a draft to choose an overlapping
+part, its canvas or another layer. Switch to **Use the page** to navigate.
+**More → Pause animations** can hold several things while you compare them.
+Closing the toolbar releases its holds. A separate film timeline or game clock
+continues to use the [playback controls](films-and-games.md).
+
+### Which integrations need setup?
+
+| Project | Automatic behavior | When to add a hook |
+| --- | --- | --- |
+| Canvas 2D | Picks simple filled rectangles, circles, ellipses and drawn images. A unique drawing type and colour let a pin follow a moving shape. | Use named parts for repeated sprites, paths, compositing, clipped or rotated artwork. |
+| WebGL, WebGPU or a custom renderer | A canvas remains selectable by point or region. Common draw loops pause while you comment. | Supply projected parts to identify objects without a Three.js scene. |
+| Three.js and React Three Fiber | Watches the renderer and follows ordinary meshes. | For a merged or displaced mesh use a [picking scene](#custom-geometry-and-cameras) or projected parts. Give rebuilt objects stable IDs. |
+| GSAP and Lenis | Discovers global instances and respects existing pauses. | Register module-local instances below. Supply a [timeline](films-and-games.md) to seek to an exact time. |
+| Closed components and embedded pages | Select a location on an isolated frame or a closed custom-element host. Same-origin previews support deeper picking. | Expose selected parts on the host, or run the toolbar in the embedded project itself. |
+| Virtualized lists | Tracks elements by a stable record attribute, even below a recycled button ID. Hides the pin when that record is absent. | Provide a record key when the framework only renders a pool position. |
+
+### Animation clocks
+
+Load the development script before the project scripts. Rerun the loader
+installer with the same options after updating. For a same-origin iframe
+with a toolbar in its parent, use the observer alone in the child.
+
+```html
+<script src="http://127.0.0.1:55930/observe.js"></script>
+```
+
+With a global `gsap`, a comment holds the running tween or top-level timeline
+that moves the target or an ancestor. Siblings on that timeline stay in sync.
+Other timelines keep playing until you choose **Pause animations**. That
+control stops the global timeline and an active Lenis instance. An ordinary
+comment stops a Lenis glide in progress. Giving scrolling back can cancel the
+old destination. A stopped or locked instance stays under project control.
+
+If the libraries live inside a module, register the project's own instances
+in development. Keep existing review hooks.
+
+```js
+window.__SHOW_AND_TELL__ ??= {}
+Object.assign(window.__SHOW_AND_TELL__, { gsap, lenis })
+```
+
+The early observer recognizes a callback that schedules itself with
+`requestAnimationFrame` and paints one canvas. It observes common Canvas 2D
+operations, a WebGL colour clear, Three.js renders and WebGPU presentation
+textures. On resume it discounts held time from the callback timestamp.
+Timers, `performance.now()`, workers and other callbacks keep running. Loops
+that draw multiple surfaces or schedule a new function each frame may keep
+running. Use the explicit hook for a simulation with a separate clock.
+
+```js
+canvas.showAndTellPause = held => simulation.setReviewPaused(held)
+```
+
+Let that method handle both suspension and elapsed time on resume. An explicit
+hook takes precedence over automatic frame holding. Non-canvas hosts can add
+`data-review-motion` for inclusion in **Pause animations**. To keep the browser's
+frame and drawing methods unchanged, set
+`window.__SHOW_AND_TELL__ = { observeDrawing: false }` before the loader,
+preserving any other settings. This disables automatic drawing observation.
+Named parts and the separate Three.js renderer integration still work.
+
+### Projected parts
+
+A project can return a small list of targets in paint order, back to front.
+Use unique string IDs that survive reordering and reloads. Use canvas backing
+pixels on a canvas, CSS pixels relative to the host on another element.
+The method is synchronous. Return current geometry and omit hidden parts.
+
+```js
+canvas.showAndTellTargets = () => [
+  { id: 'panel', label: 'Panel', x: 20, y: 40, width: 460, height: 260 },
+  { id: 'dial', label: 'Dial', x: 80, y: 90, width: 90, height: 90,
+    ellipse: true, source: 'src/instruments.js:42' },
+  { id: 'pointer', label: 'Pointer', points: [[120, 115], [180, 80], [130, 138]] }
+]
+```
+
+Select a part to see its outline. A pin follows the same fraction of its
+bounding box. Polygons with 3–128 vertices support irregular outlines. For
+bone deformation or rotating surfaces use a Three.js picking scene. An ID
+that disappears or becomes ambiguous hides its pin. The note stays in Inbox.
+Comment and Talk retain a small `surface` record with the ID, label, local
+coordinates and optional colour and source. The drawing observer stores no
+image pixels, canvas text or scene graphs in the note.
+
+For automatic 2D picking, later paint covers earlier paint. The observer
+keeps at most 256 recent simple shapes between clears. A partial clear can
+discard prior geometry. Transparent portions of an image, complex paths,
+masks and shaders can make the visible boundary differ from a draw box.
+When drawing identity is ambiguous, choose the canvas or draw a region.
+Use explicit parts for durable object identity. A list can contain up to
+2,048 parts. Restrict it to visible items for large scenes.
+
+### Frames and closed components
+
+A cross-origin or sandboxed iframe receives its own input in **Use the page**.
+In **Comment**, select a location on its box. The note follows the frame
+as it moves. Its internal scroll position and document are unavailable to
+the parent. Add `data-review-interactive` to keep that iframe interactive
+during a parent review. Run the toolbar with `--framed` in a preview you
+control, or open its URL directly for internal DOM selection.
+
+A closed custom element can expose `showAndTellTargets` on its public host
+using the same format. Mark a plain host with `data-review-surface` for
+location-based notes. Only expose names and bounds intended for review.
+
+### Lists that reuse DOM nodes
+
+Use a durable attribute on the row, such as `data-anchor="product-42"`,
+`data-row-key`, `data-record-id`, `data-row-id` or `data-item-id`. The
+record must keep its key when sorted, filtered or remounted. A React key
+alone is invisible to the DOM. A pool index can mean another record after
+scrolling. Keep child controls in a stable order within each row. For a deck
+with multiple states at one URL, supply a [view hook](interactive-review.md).
 
 ## Try the sample
 

@@ -19,7 +19,7 @@ import { newId } from './dom.js';
 import { createNotes, failed, isOpen } from './notes.js';
 import { createOutline } from './outline.js';
 import { createPicker } from './picker.js';
-import { threeHover } from '../three.js';
+import { hoverPart, partOf } from '../surface.js';
 import { addPicturePoint } from '../point.js';
 import { createComposer } from './composer.js';
 import { createMarkers } from './markers.js';
@@ -89,7 +89,7 @@ export function createNative({ endpoint, belongs = () => true, contextFor, copy 
   });
 
   function openNote(n, el) {
-    const mine = ownsNote(n), plain = EDITABLE.has(n.kind || 'feedback'), r = el.getBoundingClientRect(), target = n.three ? markers.canvas(n.id) : n.isFixed || n.isMultiSelect ? null : noteElement(n);
+    const mine = ownsNote(n), plain = EDITABLE.has(n.kind || 'feedback'), r = el.getBoundingClientRect(), target = partOf(n) ? markers.canvas(n.id) : n.isFixed || n.isMultiSelect ? null : noteElement(n);
     if (!composer.yields()) return;
     stopArrange();
     composer.open({
@@ -110,8 +110,8 @@ export function createNative({ endpoint, belongs = () => true, contextFor, copy 
     active: picking, yields: composer.yields,
     onHover: (el, at) => {
       if (!isElement(el) || !picking() || flow.state.composing) return outline.clear('hover');
-      const hit = at && threeHover(el, at.x, at.y);
-      if (hit) outline.object('hover', el, hit.three, hit.label);
+      const hit = at && hoverPart(el, at.x, at.y);
+      if (hit) outline.object('hover', el, partOf(hit), hit.label);
       else outline.element('hover', 'hover', el, window.__SAT_NAME__?.(el) || labelOf(el));
     },
     onElement: (element, place, from) => compose({ element, place, objects: from?.objects, points: from?.points }, from),
@@ -203,6 +203,7 @@ export function createNative({ endpoint, belongs = () => true, contextFor, copy 
     if (flow.state.arranging && elsewhere()) stopArrange(); // Edit text, Tweak or Talk has the page now
     const on = picking();
     document.documentElement.toggleAttribute('data-sat-picking', on);
+    picker.frames(on);
     if (!on) { picker.cancel(); picker.clear(); }
   }
   flow.on((s, was) => {

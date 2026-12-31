@@ -35,7 +35,7 @@ import { cleanReplay } from "./replay.js";
 import { activeProof, revision } from "./round.js";
 import { cleanReviewer } from "./reviewer.js";
 import { cleanPlayhead } from "./playhead.js";
-import { cleanGame, cleanMedia, cleanPoint, cleanThree } from "./spot.js";
+import { cleanGame, cleanMedia, cleanPoint, cleanThree, cleanSurface } from "./spot.js";
 import { cleanBox, cleanNth } from "./target.js";
 
 /** A JSON body that is an object; null, a number, a string or an array is read as {}. */
@@ -703,6 +703,11 @@ async function route({ request, env, site, token, rest, json, apiError, now, onE
       // The place in a picture, and the file it is (spot.js).
       if (body.point !== undefined) { const at = cleanPoint(body.point); if (at) body.point = at; else delete body.point; }
       if (body.media !== undefined) { const m = cleanMedia(body.media); if (m) body.media = m; else delete body.media; }
+      if (body.surface !== undefined) {
+        const part = cleanSurface(body.surface);
+        if (part && !body.three && (part.kind !== '2d' || body.point?.of === 'canvas')) body.surface = part;
+        else delete body.surface;
+      }
       if (body.three !== undefined) {
         const target = body.point?.of === 'canvas' && cleanThree(body.three);
         if (target) body.three = target; else delete body.three;

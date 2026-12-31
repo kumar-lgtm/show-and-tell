@@ -8,9 +8,10 @@
  */
 import { h } from './dom.js';
 import { noteHints, pickTarget } from '../../server/target.js';
-import { MARKER, TOUCH, noteElement, onScreen } from '../ui.js';
-import { hasThree, threeFrame, threePlace } from '../three.js';
-import { onPage, pageRect } from '../selector.js';
+import { MARKER, TOUCH, noteElement, onScreen, recordVisible } from '../ui.js';
+import { hasThree, threeFrame } from '../three.js';
+import { partOf, surfaceFrame, partPlace } from '../surface.js';
+import { onPage, pageRect, recordPath } from '../selector.js';
 
 const placed = (n) => Number.isFinite(Number(n.x)) && Number.isFinite(Number(n.y)) && (Number(n.x) !== 0 || Number(n.y) !== 0);
 /** Has it anywhere to sit? General voice notes and All text edits do not: they live in the inbox. */
@@ -57,7 +58,7 @@ export function createMarkers({ root, flow, outline, belongs, isMine, nameOf, on
 
   function look(m) {
     const { note, el } = m, target = note.isFixed ? pickTarget([note.elementPath, note.selector], noteHints(note)) : noteElement(note);
-    if (note.three && m.canvas) outline.object('marker', m.canvas, note.three);
+    if (partOf(note) && m.canvas) outline.object('marker', m.canvas, partOf(note));
     else if (target && !note.isMultiSelect) outline.element('marker', 'target', target);
     peek.replaceChildren(h('b', {}, [nameOf(note), SAY[stateOf(note)]].filter(Boolean).join(' · ')), h('span', {}, note.comment || ''));
     peek.hidden = false;
@@ -98,11 +99,11 @@ export function createMarkers({ root, flow, outline, belongs, isMine, nameOf, on
       el.toggleAttribute('data-kind', false); if (n.isMultiSelect || n.box) el.dataset.kind = 'box';
       if (state) el.dataset.state = state; else delete el.dataset.state;
       el.setAttribute('aria-label', [`Note ${number} by ${nameOf(n)}: ${String(n.comment || '').slice(0, 160)}`, SAY[state]].filter(Boolean).join('. '));
-      const layer = n.isFixed || n.three ? pinned : page;
-      if (n.three) m.canvas = pickTarget([n.elementPath, n.selector], noteHints(n));
+      const layer = n.isFixed || partOf(n) ? pinned : page;
+      if (partOf(n)) m.canvas = pickTarget([n.elementPath, n.selector], noteHints(n));
       else el.hidden = false;
       if (el.parentNode !== layer) layer.append(el);
-      if (!n.isFixed && !n.three) {
+      if (!n.isFixed && !partOf(n)) {
         const at = window.__SAT_MARKER_AT__?.(n);
         if (!at && !el.style.left) { el.style.left = (Number(n.x) || 0) + '%'; el.style.top = (Number(n.y) || 0) + 'px'; }
       }
@@ -114,7 +115,7 @@ export function createMarkers({ root, flow, outline, belongs, isMine, nameOf, on
   }
   const keyNow = () => list.filter(belongs).map((n) => n.id).join();
 
-  // Track only when a 3D marker is on. Never raycast again while the camera
+  // Track only when a surface marker is on. Never raycast again while the camera
   // moves. The ordinary half-second layout pass rebinds a replaced canvas.
   let animation = 0;
   function track() {
@@ -123,18 +124,26 @@ export function createMarkers({ root, flow, outline, belongs, isMine, nameOf, on
     const room = matchMedia('(pointer: coarse)').matches ? TOUCH : MARKER + 4;
     let any = false;
     for (const { note, el, canvas } of drawn.values()) {
-      if (!note.three) continue;
+      if (!partOf(note)) continue;
       any = true;
       let at = null;
-      if (canvas && onPage(canvas)) {
-        if (hasThree(canvas)) {
+      if (canvas && onPage(canvas) && (!recordPath(note.elementPath) ||
+          (recordVisible(canvas) && pickTarget([note.elementPath], noteHints(note)) === canvas))) {
+        if (note.surface) {
+          let state = frames.get(canvas);
+          if (!state) frames.set(canvas, state = new Map());
+          if (!state.has('surface')) {
+            try { state.set('surface', surfaceFrame(canvas) || null); } catch { state.set('surface', null); }
+          }
+          at = partPlace(canvas, note.surface, false, state.get('surface'));
+        } else if (hasThree(canvas)) {
           let views = frames.get(canvas);
           if (!views) frames.set(canvas, views = new Map());
           const key = note.three.view?.join(',') || '';
           if (!views.has(key)) {
             try { views.set(key, threeFrame(canvas, note.three.view)); } catch { views.set(key, null); }
           }
-          at = threePlace(canvas, note.three, false, views.get(key));
+          at = partPlace(canvas, note.three, false, views.get(key));
         } else if (note.point?.display && onScreen(canvas)) at = pinnedAt(note, canvas);
       }
       el.hidden = !at || at.x < 0 || at.x > view.width || at.y < 0 || at.y > view.height;
@@ -157,12 +166,16 @@ export function createMarkers({ root, flow, outline, belongs, isMine, nameOf, on
     const room = matchMedia('(pointer: coarse)').matches ? TOUCH : MARKER + 4;
     for (const m of drawn.values()) {
       const { note, el } = m;
-      if (note.three) {
-        if (!m.canvas || !onPage(m.canvas)) m.canvas = pickTarget([note.elementPath, note.selector], noteHints(note));
+      if (partOf(note)) {
+        if (!m.canvas || !onPage(m.canvas) || recordPath(note.elementPath)) m.canvas = pickTarget([note.elementPath, note.selector], noteHints(note));
         continue;
       }
       if (!note.isFixed) continue;
       const target = note.isMultiSelect ? null : pickTarget([note.elementPath, note.selector], noteHints(note));
+      if (recordPath(note.elementPath)) {
+        el.hidden = !recordVisible(target);
+        if (el.hidden) continue;
+      }
       const spot = pinnedSpot(pinnedAt(note, target), taken, view, room);
       taken.push(spot);
       el.style.left = spot.x + 'px'; el.style.top = spot.y + 'px';

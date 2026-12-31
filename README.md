@@ -1,6 +1,6 @@
 # Show and tell
 
-**[Get Show and tell v0.3.0](https://github.com/kumar-lgtm/show-and-tell/releases/latest)** · [Installation](#install-show-and-tell) · [Annotation engine](docs/annotation-engine.md)
+**[Get Show and tell v0.4.0](https://github.com/kumar-lgtm/show-and-tell/releases/latest)** · [Installation](#install-show-and-tell) · [Annotation engine](docs/annotation-engine.md)
 
 Review rounds on your local dev server, with your coding agent. A reviewer points
 at the page and says, types or edits what should change. The agent gets notes
@@ -15,10 +15,10 @@ https://github.com/user-attachments/assets/0d701b98-2316-4212-ab39-d03d41027506
 
 [Watch on the web](https://www.braveenkumar.com/?project=show-and-tell#sandbox) · The demo uses the CLI and a local script to apply the changes between shots.
 
-**New in 0.3.0** · [Pin a note to a Three.js object](#comment-on-a-threejs-scene),
-switch between a part and its parent while keeping your draft, and use the
-page to move through a slide deck or orbit a model. If you already installed
-the loader in a page, reinstall it before testing 3D picking.
+**New in 0.4.0** · [Pause motion and pick a part](docs/annotation-engine.md#moving-and-embedded-projects)
+on a canvas. Pin a note to a shape, a named object in a custom renderer or a
+spot in an embedded preview. On lists that reuse rows, a stable record key
+keeps feedback with the right item. [Update your loader](#upgrading) to try it.
 
 Point, talk, type or edit text in place. Voice is local and free: speak a
 review while you click or box parts of the page, then edit a transcript whose
@@ -743,6 +743,18 @@ For merged meshes, shader animation, same-origin frames and custom draw loops,
 see [setting up 3D targets](docs/annotation-engine.md#threejs-targets).
 Games can still use `--game` for a full simulation stop.
 
+## Moving and embedded projects
+
+Comment on a moving shape in a 2D canvas. Its draw loop can pause while
+you type and resume when you close the comment. Use **More → Pause animations**
+to hold a broader scene. Switch to **Use the page** to interact with an
+embedded preview. For a virtual list, give each record a stable
+`data-anchor` so recycled rows keep their own notes.
+
+The [integration guide](docs/annotation-engine.md#moving-and-embedded-projects)
+covers GSAP, Lenis, WebGL, WebGPU, closed components and frames. It includes
+examples of named, projected targets for sprites and shader-built parts.
+
 ## A film, or any page with a timeline
 
 A page that plays over time is one URL for its whole length, so a note's page
@@ -1005,10 +1017,10 @@ checks and release criteria.
 
 ## Upgrading
 
-**From v0.2.0** · Update your checkout or replace the extracted package.
+**From v0.2.x or v0.3.x** · Update your checkout or replace the extracted package.
 Keep your project name and store. For a page with an injected loader,
 rerun `show-and-tell install path/to/my-app` with your original options.
-This replaces the loader in place so it can observe a Three.js renderer
+This replaces the loader in place so it can observe drawing and animation
 before the scene starts. Framework plugins get the new loader when updated.
 Restart the dev and review servers and reload open pages.
 

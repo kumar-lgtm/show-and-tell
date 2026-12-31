@@ -1,4 +1,7 @@
-import { hasThree, holdThree, threeAt } from '../three.js';
+import { externalAt, externalFrames } from './frames.js';
+import { hasParts, partsAt } from '../surface.js';
+import { holdTarget } from '../motion.js';
+import { pointIn } from '../picture.js';
 /**
  * Pointing at the page.
  *
@@ -30,11 +33,12 @@ export function createPicker({ active, yields, onElement, onWords, onBox, onDraw
   const mine = (e) => (active() || performance.now() < trailing) && !inChrome(e);
   // A path is empty once its event is over, so what `hit` needs is read first.
   const under = (e) => ({ first: e.composedPath().find(isElement), x: e.clientX, y: e.clientY });
-  const hit = ({ first, x, y }) => pictureUnder(window.__SAT_VISIBLE_TARGET__?.(first, x, y) || first, x, y);
+  const hit = ({ first, x, y }) => externalAt(first,x,y) || pictureUnder(window.__SAT_VISIBLE_TARGET__?.(first, x, y) || first, x, y);
   const dragging = (on) => { window.__SAT_POINTER_DRAG__ = on; };
   const rectOf = (p, at) => ({ left: Math.min(p.x, at.x), top: Math.min(p.y, at.y), right: Math.max(p.x, at.x), bottom: Math.max(p.y, at.y) });
 
   function down(e) {
+    if (press) cancel();
     refused = false;
     if (!active() || inChrome(e) || !e.isPrimary || e.button !== 0) return;
     e.stopPropagation();
@@ -42,15 +46,15 @@ export function createPicker({ active, yields, onElement, onWords, onBox, onDraw
     if (!yields()) { refused = true; press = null; return; }
     const at = pagePoint(e), touch = e.pointerType === 'touch', el = hit(under(e));
     press = { id: e.pointerId, x: at.x, y: at.y, el, spot: spotAt(el, e.clientX, e.clientY), touch, words: !touch && !e.shiftKey && onLetter(e), moved: false, doc: e.view?.document || document };
-    press.spot.objects = threeAt(el, press.spot.points.get(el));
-    if (press.spot.objects.length) holdThree(el, true, 'pointer');
+    press.spot.objects = partsAt(el, press.spot.points.get(el) || (hasParts(el) && pointIn(el,e.clientX,e.clientY)));
+    holdTarget(el, true, 'pointer');
     leave();
   }
   function move(e) {
     if (press && e.pointerId === press.id) {
       const at = pagePoint(e);
       if (!press.moved && Math.hypot(at.x - press.x, at.y - press.y) <= FAR) return;
-      if (!press.moved && press.spot.objects.length) holdThree(press.el, false, 'pointer');
+      if (!press.moved) holdTarget(press.el, false, 'pointer');
       press.moved = true;
       if (press.touch || press.words) return;
       e.stopPropagation(); dragging(true);
@@ -62,7 +66,7 @@ export function createPicker({ active, yields, onElement, onWords, onBox, onDraw
     // Many moves a frame, and each look can cost a layout: once a frame, at the newest place.
     if (!frame) frame = requestAnimationFrame(() => { frame = 0; setHover(last && active() ? hit(last) : null); });
   }
-  function setHover(el) { if (el === hover && !hasThree(el)) return; hover = el; onHover(el, last); }
+  function setHover(el) { if (el === hover && !hasParts(el)) return; hover = el; onHover(el, last); }
   /** Nothing is hovered, nor will be by a look still to come. */
   function leave() { last = null; setHover(null); }
   function up(e) {
@@ -73,7 +77,7 @@ export function createPicker({ active, yields, onElement, onWords, onBox, onDraw
     trailing = performance.now() + 400; // the click that follows this press is part of it
     if (!p.moved) {
       try { if (p.el) onElement(p.el, p.spot.objects.length ? { x: p.x, y: p.y } : at, p.spot); }
-      finally { if (p.spot.objects.length) holdThree(p.el, false, 'pointer'); }
+      finally { holdTarget(p.el, false, 'pointer'); }
       return;
     }
     if (p.touch) return;
@@ -84,7 +88,7 @@ export function createPicker({ active, yields, onElement, onWords, onBox, onDraw
   /** Forget a press that is under way. Returns whether there was one. */
   function cancel() {
     const was = !!press;
-    if (press?.spot.objects.length) holdThree(press.el, false, 'pointer');
+    if (press) holdTarget(press.el, false, 'pointer');
     press = null; dragging(false); onDraw(null);
     return was;
   }
@@ -110,6 +114,17 @@ export function createPicker({ active, yields, onElement, onWords, onBox, onDraw
     for (const [t, fn] of on) doc.addEventListener(t, fn, { capture: true, passive: t.startsWith('touch') });
     return () => { for (const [t, fn] of on) doc.removeEventListener(t, fn, true); };
   }
-  const stop = [listen(document), watchFrames(listen)];
-  return { cancel, clear: leave, get drawing() { return !!press; }, destroy: () => { cancel(); for (const s of stop) s(); } };
+  let releaseFrames;
+  function frames(on) {
+    if (!!releaseFrames === on) return;
+    if (!on) { releaseFrames(); releaseFrames = null; return; }
+    const main = externalFrames(document), nested = watchFrames(externalFrames);
+    releaseFrames = () => { main(); nested(); };
+  }
+  // Moving focus into an embedded document blurs its parent during
+  // pointerdown. Only cancel when the page itself leaves the foreground.
+  const hidden = () => { if (document.hidden) cancel(); };
+  document.addEventListener('visibilitychange', hidden);
+  const stop = [listen(document), watchFrames(listen), () => document.removeEventListener('visibilitychange', hidden)];
+  return { frames, cancel, clear: leave, get drawing() { return !!press; }, destroy: () => { frames(false); cancel(); for (const s of stop) s(); } };
 }

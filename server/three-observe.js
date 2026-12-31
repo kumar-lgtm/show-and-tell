@@ -1,6 +1,7 @@
-// Installed before the page builds a renderer. No Three import, frame loop or
-// clock changes. Keep only the outer draws of the most recent render turn for
+// Installed before the page builds a renderer. No Three import.
+// Keep only the outer draws of the most recent render turn for
 // each canvas. A postprocessing pass often follows the actual scene.
+import { drawingScript } from './draw-observe.js';
 function observeThree(w) {
   if (w.__SAT_GAME__ || w.__SAT_THREE__ || !w.EventTarget) return;
   var registry = w.__SAT_THREE__ = new WeakMap();
@@ -14,6 +15,7 @@ function observeThree(w) {
     registry.set(canvas, state);
     var box = { copy: function (v) { return { x: v.x, y: v.y, z: v.z, w: v.w }; } };
     renderer.render = function (scene, camera) {
+      if (!depth && !state.loop && w.__SAT_DRAW__) w.__SAT_DRAW__.draw(canvas);
       if (!depth && scene && scene.isObject3D && camera && camera.isCamera) {
         if (!pending) {
           pending = true;
@@ -35,4 +37,4 @@ function observeThree(w) {
   });
 }
 
-export const threeObserverScript = () => '(' + observeThree.toString().replace(/\s+/g, ' ') + ')(window);';
+export const threeObserverScript = () => drawingScript() + '(' + observeThree.toString().replace(/\s+/g, ' ') + ')(window);';

@@ -78,7 +78,8 @@ leaves local replay and view details out of the shared response.
   and closed components manually.
 - On ordinary pages a comment can hold the selected media or its running CSS
   and Web Animations. Check compares the saved animation times and identities.
-  Scripted canvases, timers and custom renderers need a [timeline or game
+  See [motion controls and named parts](annotation-engine.md#moving-and-embedded-projects)
+  for draw loops, GSAP and Lenis. Custom clocks need a [timeline or game
   integration](films-and-games.md) for deterministic playback.
 - The note keeps the media clock and, when provided by the browser, the
   displayed video frame timestamp. Captures report the requested and landed

@@ -5,8 +5,8 @@
  * and the note then describes something they can no longer see. While a note is
  * open this holds two things and nothing else: the clip they pressed, and the CSS
  * and Web animations that move the pressed element or anything around it. Other
- * clips, other animations and the page's timers run on. Movement drawn by a
- * script, frame by frame, is not held: that would mean stopping the page's timers.
+ * clips and the page's timers run on. motion.js separately handles library
+ * clocks and the single-canvas loops recognized by the development loader.
  *
  * A film, a HyperFrames preview and the player have a timeline and are held by
  * playhead.js; a game by game.js. Nothing here touches those.

@@ -1,5 +1,5 @@
 /** What is being pointed at, drawn over the page: never clickable, never in its layout. */
-import { threePlace } from '../three.js';
+import { partPlace } from '../surface.js';
 import { h } from './dom.js';
 import { onPage, pageRect } from '../selector.js';
 
@@ -69,8 +69,8 @@ export function createOutline(root) {
     let tag, last = '';
     function update() {
       if (groups.get(name) !== group) return;
-      const r = threePlace(canvas, t, true);
-      const points = r ? hull(r.points) : '';
+      const r = partPlace(canvas, t, true);
+      const points = r?.ordered ? r.points.map(p => p.x.toFixed(1)+','+p.y.toFixed(1)).join(' ') : r ? hull(r.points) : '';
       if (points !== last) {
         last = points;
         polygon.setAttribute('points', points);

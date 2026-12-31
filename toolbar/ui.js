@@ -1,3 +1,4 @@
+import { RECORD_KEYS, recordPath } from './selector.js';
 import { noteHints, pickTarget } from '../server/target.js';
 import { pageRect } from './selector.js';
 /**
@@ -932,16 +933,30 @@ export function noteElement(a) {
   if (best) bound.set(a.id, best);
   return best;
 }
+export function recordVisible(el) {
+  if (!onScreen(el)) return false;
+  const r = el.getBoundingClientRect();
+  for (let n = el.parentElement; n; n = n.parentElement) {
+    const css = n.ownerDocument.defaultView.getComputedStyle(n);
+    if (css.overflowX === 'visible' && css.overflowY === 'visible') continue;
+    const p = n.getBoundingClientRect();
+    if ((css.overflowY !== 'visible' && (r.bottom <= p.top || r.top >= p.bottom)) ||
+        (css.overflowX !== 'visible' && (r.right <= p.left || r.left >= p.right))) return false;
+  }
+  return true;
+}
 function noteEntries() {
   const out = [];
   for (const el of document.querySelectorAll('[data-sat-root] [data-kit-note]')) {
     const a = notes.get(el.getAttribute('data-kit-note'));
-    if (!a || a.isFixed || a.three) continue;
+    if (!a || a.isFixed || a.three || a.surface) continue;
     // A note with no place on the page (an All text edit names a line in the
     // source) and no element to follow has nowhere to sit: it used to be drawn
     // half off the top-left corner, where a keyboard comment then landed on it.
     const target = noteElement(a), placed = Number.isFinite(Number(a.x)) && Number.isFinite(Number(a.y)) && (Number(a.x) !== 0 || Number(a.y) !== 0);
-    el.style.visibility = !target && !placed ? 'hidden' : '';
+    const keyed = recordPath(a.elementPath);
+    el.style.visibility = keyed ? (recordVisible(target) ? '' : 'hidden') : !target && !placed ? 'hidden' : '';
+    if (keyed && el.style.visibility === 'hidden') continue;
     out.push({ key: 'note:' + a.id, target, el, width: MARKER, touchReach: 22,
       // Nothing to follow: back to where the toolbar would have drawn it.
       missing: () => { el.style.left = a.x + '%'; el.style.top = a.y + 'px'; } });
@@ -955,8 +970,18 @@ export const markersShown = () => typeof window === 'undefined' || window.__SAT_
 if (typeof window !== 'undefined' && typeof document?.addEventListener === 'function' && typeof requestAnimationFrame === 'function') {
   installChromeCSS();
   markerLayer('notes', noteEntries);
+  // Virtualizers swap records without resizing the document.
+  const repositionRows = () => {
+    if ([...notes.values()].some(n => recordPath(n.elementPath))) scheduleMarkers();
+  };
+  document.addEventListener('scroll', repositionRows, { capture:true, passive:true });
+  if (typeof MutationObserver === 'function') {
+    new MutationObserver(changes => {
+      if (changes.some(c => c.type === 'attributes' || !c.target.closest?.('[data-sat-root],[data-feedback-toolbar]'))) repositionRows();
+    }).observe(document.documentElement, { subtree:true, childList:true, attributes:true, attributeFilter:RECORD_KEYS });
+  }
   window.__SAT_MARKER_AT__ = (a) => {
-    if (!a?.id || a.isFixed || a.three) return null;
+    if (!a?.id || a.isFixed || a.three || a.surface) return null;
     notes.set(a.id, a);
     scheduleMarkers();
     const s = markerSpots.get('note:' + a.id);

@@ -201,7 +201,7 @@ document.head.appendChild(s);
     try {
       const url = new URL(req.url, 'http://127.0.0.1');
       if (path === '/' || path === '') return send(res, 200, remote ? { ok: true, name } : { ok: true, name, origin: [...allowed], bundle: bundlePath(), store: STORE });
-      if (path === '/three.js') return send(res, 200, threeObserverScript(), 'text/javascript');
+      if (path === '/three.js' || path === '/observe.js') return send(res, 200, threeObserverScript(), 'text/javascript');
       if (path === '/loader.js') {
         // The page names the project it was installed for (`/loader.js?name=…`).
         // Another project's server on this port must not take its notes. 200 with

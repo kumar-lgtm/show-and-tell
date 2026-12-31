@@ -238,3 +238,15 @@ test('spoken targets on one Three.js canvas retain separate objects and hit poin
   assert.deepEqual(notes.map(n => n.point?.x), [15, 90, undefined]);
   assert.equal(notes[0].three.local[0], 0.123456);
 });
+
+test('Talk keeps projected targets separate on one host and exports only their anchor data', () => {
+  const at = id => ({ ...element(id,'#view'), surface:{kind:'part',label:id,id,local:[.2,.4],privateData:'never'},
+    point:{of:'canvas',x:20,y:40} });
+  let s = addAnchor(fresh(), at('knob'), 100);
+  s = addAnchor(s, at('switch'), 800);
+  s = transcriptToPassages(s, [segment(150,500,'Make it round.'),{...segment(900,1200,'Lighten this one.'),id:'s1'}]);
+  const notes=exportNotes(s);
+  assert.deepEqual(notes.map(n=>n.surface.id),['knob','switch']);
+  assert.ok(notes.every(n=>n.point.of==='canvas'));
+  assert.doesNotMatch(JSON.stringify(notes),/privateData/);
+});

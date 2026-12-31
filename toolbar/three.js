@@ -2,7 +2,7 @@
 // leaves the page. A stored note carries only a small, plain-data anchor.
 import { threeTools } from '../server/three-pick.js';
 import { cleanThree } from '../server/spot.js';
-import { canvasDisplay, pointIn } from './picture.js';
+import { canvasDisplay } from './picture.js';
 import { onPage, pageRect } from './selector.js';
 
 const tools = new WeakMap(), resolved = new WeakMap(), missing = new WeakMap();
@@ -201,10 +201,6 @@ export function threePlace(el, t, box = false, frame) {
     const at = project(p.applyMatrix4(matrix(o, t.instance)), true);
     return at && (box ? bounds(o, t.instance, project) : at);
   } catch { return null; }
-}
-
-export function threeHover(el, x, y) {
-  return hasThree(el) && threeAt(el, pointIn(el, x, y), true)[0];
 }
 
 // Only the picked canvas is held while writing. A dedicated game owns its

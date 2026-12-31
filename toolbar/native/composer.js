@@ -22,16 +22,17 @@ import { elementTarget, hintOf, ladder, nameOf, startOn } from './target.js';
 import { failMessage } from '../ui.js';
 import { onPage, pageRect } from '../selector.js';
 
-import { holdThree, threeAt, threePlace } from '../three.js';
+import { fieldsOf, partOf, partsAt, partPlace, hasParts } from '../surface.js';
+import { holdTarget } from '../motion.js';
 
 // The DOM remains the element to inspect for selectors, frames and context.
-const node = (rung) => rung?.three ? rung.canvas : rung;
+const node = (rung) => partOf(rung) ? rung.canvas : rung;
 const present = (rung) => onPage(node(rung));
-const rectOf = (el, three) => (three && threePlace(el, three, true)) || pageRect(el);
+const rectOf = (el, part) => (part && partPlace(el, part, true)) || pageRect(el);
 function targetOf(rung, at) {
   const target = elementTarget(node(rung), at);
-  if (!rung.three) return target;
-  return { ...target, label: rung.label, element: rung.label, three: rung.three };
+  if (!partOf(rung)) return target;
+  return { ...target, label: rung.label, element: rung.label, ...fieldsOf(rung) };
 }
 
 const GAP = 10, EDGE = 12;
@@ -55,7 +56,7 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
 
   function close() {
     if (!now) return false;
-    if (now.held) holdThree(now.held, false);
+    if (now.held) holdTarget(now.held, false);
     now.box.remove(); outline.clear('target'); outline.clear('preview'); now = null;
     flow.set({ composing: false });
     return true;
@@ -71,7 +72,7 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
 
   function draw() {
     const { about, steps, scrolled } = now, { rects, drawn, targetElement } = now.over || about;
-    if (targetElement && about.three) outline.object('target', targetElement, about.three);
+    if (targetElement && partOf(about)) outline.object('target', targetElement, partOf(about));
     else if (rects) outline.show('target', 'words', () => rects.map((r) => ({ ...r, top: r.top - (scrollY - scrolled) })));
     else if (drawn) outline.show('target', 'box', () => [{ left: drawn.x, top: drawn.y - scrollY, width: drawn.width, height: drawn.height }]);
     else if (targetElement) outline.element('target', 'target', targetElement);
@@ -88,7 +89,7 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
       b.title = to ? `${verb}: ${to}` : verb;
     }
   }
-  const elementLabel = (el) => el.three ? el.label : elementTarget(el, now.place).label;
+  const elementLabel = (el) => partOf(el) ? el.label : elementTarget(el, now.place).label;
 
   function step(by) {
     if (!now?.steps) return;
@@ -105,6 +106,11 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
     unlist();
     now.at = to;
     const at = placeNow();
+    if (now.held !== node(el)) {
+      holdTarget(node(el), true);
+      holdTarget(now.held, false);
+      now.held = node(el);
+    }
     now.about = aim(targetOf(el, at));
     onTarget?.(node(el), at);
     // The draft follows the target, so Esc and a click there find these words again.
@@ -113,7 +119,7 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
     draw(); ready();
     // A button can have room below it inside the card. When the reviewer
     // chooses that card, clear the whole target while keeping the caret.
-    const target = rectOf(node(el), el.three), editor = now.box.getBoundingClientRect();
+    const target = rectOf(node(el), partOf(el)), editor = now.box.getBoundingClientRect();
     if (target.right > editor.left && target.left < editor.right &&
         target.bottom > editor.top && target.top < editor.bottom) {
       const spot = placeBeside(target, editor, { width: innerWidth, height: innerHeight });
@@ -137,7 +143,7 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
   function preview(el) {
     if (now.previewed === el) return;
     now.previewed = el;
-    if (el?.three) outline.object('preview', el.canvas, el.three, el.label);
+    if (partOf(el)) outline.object('preview', el.canvas, partOf(el), el.label);
     else if (el) outline.element('preview', 'box', el, nameOf(el)); else outline.clear('preview');
   }
   function unlist() {
@@ -158,24 +164,20 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
     const canvas = node(el);
     now.steps = [now.steps, now.pressed].find((s) => s.includes(el)) ||
       [...(now.behind.get(canvas) || []), ...ladder(canvas)];
-    if (el.three && now.held !== canvas) {
-      if (now.held) holdThree(now.held, false);
-      now.held = canvas;
-      holdThree(canvas, true);
-    }
     aimAt(now.steps.indexOf(el));
     now.field.focus({ preventScroll: true });
   }
   function list() {
     if (now.list) { unlist(); return; }
     // Reuse the choices when moving back and forth on the same draft.
-    now.layers ??= layersAt(now.pressed.slice(now.first).filter((rung) => !rung.three), placeNow())
+    now.layers ??= layersAt(now.pressed.slice(now.first).filter((rung) => !partOf(rung)), placeNow())
       .flatMap((el) => {
         if (el === now.objects[0]?.canvas) return [...now.objects, el];
         // A caption can sit over a model. Only inspect obscured canvases
         // when the reviewer actually asks for the other layers.
-        if (el.localName !== 'canvas') return [el];
-        const inside = threeAt(el, now.points?.get(el));
+        if (!hasParts(el)) return [el];
+        if (!now.points?.has(el)) onTarget?.(el, placeNow());
+        const inside = partsAt(el, now.points?.get(el));
         if (inside.length) now.behind.set(el, inside);
         return [...inside, el];
       });
@@ -187,7 +189,7 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
       // Pointing and the arrow keys share one place in the list: what has focus is what is outlined.
       onpointermove: (e) => { e.currentTarget.focus({ preventScroll: true }); preview(el); },
       onfocus: () => preview(el),
-    }, h('span', {}, el.three ? el.label : nameOf(el)), h('small', {}, el.three ? el.three.kind : hintOf(el))));
+    }, h('span', {}, partOf(el) ? el.label : nameOf(el)), h('small', {}, partOf(el) ? partOf(el).kind : hintOf(el))));
     now.list = h('div', {
       class: 'sat-layers', id: 'sat-layers', role: 'listbox', 'aria-label': 'What is under your click, front to back',
       onpointerleave: () => preview(null),
@@ -211,7 +213,7 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
       else if (bar.bottom + GAP + r.height <= innerHeight - EDGE) top = bar.bottom + GAP;
     }
     // Leave the whole object visible while previewing its other layers.
-    const rect = now.about.three && threePlace(now.held, now.about.three, true);
+    const rect = partOf(now.about) && partPlace(now.held, partOf(now.about), true);
     const side = rect && placeBeside(rect, r, { width: innerWidth, height: innerHeight });
     if (side) {
       now.box.style.left = side.left + 'px';
@@ -264,8 +266,8 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
       steps.unshift(...objects);
       about = targetOf(steps[at], place);
     }
-    const held = objects[0]?.canvas || (about.three && over?.targetElement);
-    if (held) holdThree(held, true);
+    const held = objects[0]?.canvas || about.targetElement || over?.targetElement;
+    if (held) holdTarget(held, true);
     if (as === 'new') about = aim(about);
     const editing = as === 'edit', reading = as === 'read';
 
@@ -296,9 +298,9 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
     root.append(box);
     draw(); ready();
     const { rects, drawn, targetElement } = over || about;
-    const r = rects ? rects.at(-1) : drawn ? { left: drawn.x, top: drawn.y - scrollY, right: drawn.x + drawn.width, bottom: drawn.y - scrollY + drawn.height } : targetElement && onPage(targetElement) ? rectOf(targetElement, about.three) : null;
+    const r = rects ? rects.at(-1) : drawn ? { left: drawn.x, top: drawn.y - scrollY, right: drawn.x + drawn.width, bottom: drawn.y - scrollY + drawn.height } : targetElement && onPage(targetElement) ? rectOf(targetElement, partOf(about)) : null;
     const size = { width: box.offsetWidth, height: box.offsetHeight }, view = { width: innerWidth, height: innerHeight };
-    if (steps) now.anchor = about.three ? pageRect(targetElement) : r;
+    if (steps) now.anchor = partOf(about) ? pageRect(targetElement) : r;
     const spot = (r && placeBeside({ left: Math.max(r.left, 0), right: r.right ?? r.left + r.width, top: r.top, bottom: r.bottom ?? r.top + r.height }, size, view)) || placeBeside({ left: place.x, right: place.x, top: place.y, bottom: place.y }, size, view) || { left: EDGE, top: EDGE };
     box.style.left = spot.left + 'px'; box.style.top = spot.top + 'px';
     flow.set({ composing: true });
