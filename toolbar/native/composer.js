@@ -15,10 +15,12 @@
  * refuses leaves them in the field with the reason, and a press elsewhere on
  * the page is refused while there are any.
  */
+import { saveWriting } from '../note-draft.js';
 import { h, ICON } from './dom.js';
 import { HOOK, POPUP } from './hooks.js';
-import { layersAt } from './layers.js';
-import { elementTarget, hintOf, ladder, nameOf, startOn } from './target.js';
+import { layersAt, withParts } from './layers.js';
+import { titleOf } from './title.js';
+import { elementTarget, hintOf, ladder, startOn } from './target.js';
 import { failMessage } from '../ui.js';
 import { onPage, pageRect } from '../selector.js';
 
@@ -47,7 +49,7 @@ export function placeBeside(r, size, view) {
   return null;
 }
 
-export function createComposer({ root, flow, outline, contextFor = () => null, page = () => '', onAdd, onSave, onDelete, onInbox, onTarget, say = () => {} }) {
+export function createComposer({ root, flow, outline, contextFor = () => null, page = () => '', onAdd, onMove, onSave, onDelete, onInbox, onTarget, say = () => {} }) {
   let now = null; // what the box on screen is about
 
   const draftOf = (about, editing) => window.__SAT_NOTE_DRAFT__?.(about, editing) ?? (editing ? about.comment : '');
@@ -57,12 +59,13 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
   function close() {
     if (!now) return false;
     if (now.held) holdTarget(now.held, false);
+    if (!now.move && now.field) saveWriting(now.about, now.editing, null);
     now.box.remove(); outline.clear('target'); outline.clear('preview'); now = null;
     flow.set({ composing: false });
     return true;
   }
   const words = () => now?.field?.value.trim() || '';
-  const changed = () => !!words() && !(now.editing && words() === String(now.about.comment || '').trim());
+  const changed = () => !now?.move && !!words() && !(now.editing && words() === String(now.about.comment || '').trim());
   /** May something else take the comment box's place? Closes it if so. */
   function yields() {
     if (!now) return true;
@@ -111,10 +114,12 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
       holdTarget(now.held, false);
       now.held = node(el);
     }
+    if (!now.move) saveWriting(now.about,false,null);
     now.about = aim(targetOf(el, at));
+    if (!now.move) saveWriting(now.about,false,now.field.value);
     onTarget?.(node(el), at);
     // The draft follows the target, so Esc and a click there find these words again.
-    const had = draftOf(now.about, false);
+    const had = !now.move && draftOf(now.about, false);
     if (had && had !== now.field.value) now.field.value = [now.field.value.trim(), had].filter(Boolean).join('\n\n');
     draw(); ready();
     // A button can have room below it inside the card. When the reviewer
@@ -143,8 +148,8 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
   function preview(el) {
     if (now.previewed === el) return;
     now.previewed = el;
-    if (partOf(el)) outline.object('preview', el.canvas, partOf(el), el.label);
-    else if (el) outline.element('preview', 'box', el, nameOf(el)); else outline.clear('preview');
+    if (partOf(el)) outline.object('preview', el.canvas, partOf(el), titleOf(el));
+    else if (el) outline.element('preview', 'box', el, titleOf(el)); else outline.clear('preview');
   }
   function unlist() {
     if (!now?.list) return;
@@ -170,16 +175,15 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
   function list() {
     if (now.list) { unlist(); return; }
     // Reuse the choices when moving back and forth on the same draft.
-    now.layers ??= layersAt(now.pressed.slice(now.first).filter((rung) => !partOf(rung)), placeNow())
-      .flatMap((el) => {
-        if (el === now.objects[0]?.canvas) return [...now.objects, el];
+    now.layers ??= withParts(layersAt(now.pressed.slice(now.first).filter((rung) => !partOf(rung)), placeNow()), now.objects,
+      (el) => {
         // A caption can sit over a model. Only inspect obscured canvases
         // when the reviewer actually asks for the other layers.
-        if (!hasParts(el)) return [el];
+        if (!hasParts(el)) return [];
         if (!now.points?.has(el)) onTarget?.(el, placeNow());
         const inside = partsAt(el, now.points?.get(el));
         if (inside.length) now.behind.set(el, inside);
-        return [...inside, el];
+        return inside;
       });
     const current = now.steps[now.at], all = now.layers.filter(present);
     if (!all.includes(current)) all.unshift(current);
@@ -189,7 +193,7 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
       // Pointing and the arrow keys share one place in the list: what has focus is what is outlined.
       onpointermove: (e) => { e.currentTarget.focus({ preventScroll: true }); preview(el); },
       onfocus: () => preview(el),
-    }, h('span', {}, partOf(el) ? el.label : nameOf(el)), h('small', {}, partOf(el) ? partOf(el).kind : hintOf(el))));
+    }, h('span', {}, titleOf(el)), h('small', {}, partOf(el) ? partOf(el).kind : hintOf(el))));
     now.list = h('div', {
       class: 'sat-layers', id: 'sat-layers', role: 'listbox', 'aria-label': 'What is under your click, front to back',
       onpointerleave: () => preview(null),
@@ -231,6 +235,7 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
     const comment = now.field.value.trim(), it = now;
     if (!comment) { it.field.focus(); return; }
     // Our film, game and picture layers read the open box: hand over first, close after.
+    if (it.move) return work(it, () => onMove(it.about, it.move), 'save');
     if (!it.editing) { onAdd(it.about, comment); close(); return; }
     if (!changed() && !it.about.unsent) { close(); return; }
     await work(it, () => onSave(it.about, comment), 'save');
@@ -252,21 +257,30 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
    * @param {object} o
    * @param {object} [o.about]     a ready target (words, a box, a draft reopened) or a stored note
    * @param {Element} [o.element]  or the element pressed, with its ladder worked out here
+   * @param {object} [o.choice]    the layer chosen while pointing, with the list it came from (picker.js)
    * @param {{x, y}} [o.place]     where in the window
    * @param {object} [o.over]      what to outline for a stored note: {targetElement} or {drawn}
    * @param {'new'|'edit'|'read'} [o.as]
    * @param {string} [o.reason]    why it can only be read
    */
-  function open({ about, element, objects = [], points, place = { x: innerWidth / 2, y: innerHeight / 3 }, over = null, as = 'new', by = '', reason = '' }) {
+  function open({ about, move, element, objects = [], points, choice = null, place = { x: innerWidth / 2, y: innerHeight / 3 }, over = null, as = 'new', by = '', reason = '' }) {
     close();
-    const steps = element && as === 'new' ? ladder(element) : null;
+    let steps = element && as === 'new' ? ladder(element) : null;
     if (steps && !steps.length) steps.push(document.body);
-    const at = steps ? startOn(steps) : 0;
+    const first = steps ? startOn(steps) : 0, pressed = steps, behind = choice?.behind || new Map();
+    let at = first;
     if (steps) {
       steps.unshift(...objects);
+      const chosen = choice && present(choice.rung) ? choice.rung : null;
+      if (chosen) {
+        const canvas = node(chosen);
+        if (!steps.includes(chosen)) steps = [...(behind.get(canvas) || []), ...ladder(canvas)];
+        at = steps.indexOf(chosen);
+        onTarget?.(canvas, place);
+      }
       about = targetOf(steps[at], place);
     }
-    const held = objects[0]?.canvas || about.targetElement || over?.targetElement;
+    const held = about.targetElement || over?.targetElement;
     if (held) holdTarget(held, true);
     if (as === 'new') about = aim(about);
     const editing = as === 'edit', reading = as === 'read';
@@ -276,8 +290,11 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
     const status = h('span', { class: 'sat-sr', role: 'status' });
     const whyLine = h('p', { class: 'sat-why', role: 'alert', hidden: true });
     const stepButtons = steps && [h('button', { type: 'button', class: 'sat-step', 'aria-keyshortcuts': 'Alt+ArrowUp', svg: ICON.wider, onclick: () => step(1) }), h('button', { type: 'button', class: 'sat-step', 'aria-keyshortcuts': 'Alt+ArrowDown', svg: ICON.narrower, onclick: () => step(-1) })];
-    const field = reading ? null : h('textarea', { class: 'sat-field', placeholder: 'What should change?', 'aria-label': 'What should change?', 'aria-describedby': 'sat-what', rows: 3, oninput: ready });
-    const primary = reading ? null : h('button', { type: 'button', class: 'sat-primary', onclick: submit }, editing ? 'Save' : 'Add');
+    const field = reading ? null : h('textarea', { class: 'sat-field', placeholder: 'What should change?', 'aria-label': 'What should change?', 'aria-describedby': 'sat-what', rows: 3, oninput: () => {
+      ready();
+      if (now && !now.move) saveWriting(now.about,now.editing,now.field.value);
+    } });
+    const primary = reading ? null : h('button', { type: 'button', class: 'sat-primary', onclick: submit }, move ? 'Move note' : editing ? 'Save' : 'Add');
     const asked = about.replies?.at?.(-1), question = asked?.from === 'agent' ? asked.message : '';
     const inbox = (reading || question) && onInbox ? h('button', { type: 'button', onclick: () => { if (yields()) onInbox(about); } }, question ? 'Answer in inbox' : 'Open inbox') : null;
     const box = h('div', { ...POPUP, class: 'sat-note' + (flow.state.theme === 'light' ? ' ' + HOOK.light : ''), role: 'dialog', 'aria-label': reading ? 'Note' : editing ? 'Edit comment' : 'Comment', onkeydown: keys },
@@ -293,14 +310,14 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
         inbox,
         h('button', { type: 'button', class: HOOK.cancel, onclick: close }, reading ? 'Close' : 'Cancel'),
         primary));
-    now = { about, over, held, objects, points, behind: new Map(), steps, pressed: steps, first: at, layers: null, pick, list: null, previewed: null, at, place, editing, box, field, what, status, why: whyLine, primary, stepButtons, scrolled: scrollY };
-    if (field) field.value = draftOf(about, editing);
+    now = { about, move, over, held, objects, points, behind, steps, pressed, first, layers: choice?.list || null, pick, list: null, previewed: null, at, place, editing, box, field, what, status, why: whyLine, primary, stepButtons, scrolled: scrollY };
+    if (move) { field.value = move.note.comment; field.readOnly = true; field.dataset.move = ''; } else if (field) field.value = draftOf(about, editing);
     root.append(box);
     draw(); ready();
     const { rects, drawn, targetElement } = over || about;
     const r = rects ? rects.at(-1) : drawn ? { left: drawn.x, top: drawn.y - scrollY, right: drawn.x + drawn.width, bottom: drawn.y - scrollY + drawn.height } : targetElement && onPage(targetElement) ? rectOf(targetElement, partOf(about)) : null;
     const size = { width: box.offsetWidth, height: box.offsetHeight }, view = { width: innerWidth, height: innerHeight };
-    if (steps) now.anchor = partOf(about) ? pageRect(targetElement) : r;
+    if (steps) now.anchor = pageRect(node(pressed[first]));
     const spot = (r && placeBeside({ left: Math.max(r.left, 0), right: r.right ?? r.left + r.width, top: r.top, bottom: r.bottom ?? r.top + r.height }, size, view)) || placeBeside({ left: place.x, right: place.x, top: place.y, bottom: place.y }, size, view) || { left: EDGE, top: EDGE };
     box.style.left = spot.left + 'px'; box.style.top = spot.top + 'px';
     flow.set({ composing: true });

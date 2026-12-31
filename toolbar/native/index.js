@@ -13,12 +13,13 @@ import { createHookDelivery } from './hook-delivery.js';
  */
 import { h } from './dom.js';
 import { createFlow, canPick } from './flow.js';
-import { ROOT, isElement } from './hooks.js';
+import { CHROME, ROOT, isElement } from './hooks.js';
 import { css } from './style.js';
 import { newId } from './dom.js';
 import { createNotes, failed, isOpen } from './notes.js';
 import { createOutline } from './outline.js';
 import { createPicker } from './picker.js';
+import { boxRegion, cleanBox } from '../../server/target.js';
 import { hoverPart, partOf } from '../surface.js';
 import { addPicturePoint } from '../point.js';
 import { createComposer } from './composer.js';
@@ -26,15 +27,18 @@ import { createMarkers } from './markers.js';
 import { createBar } from './bar.js';
 import { createSettings, savedTheme } from './settings.js';
 import { createPause } from './pause.js';
+import { createHold } from './hold.js';
 import { toMarkdown, copyText } from './markdown.js';
 import { copiedText, createCleared, savedOutput } from './output.js';
-import { boxTarget, labelOf, storable, textTarget } from './target.js';
+import { hoverLayers } from './layers.js';
+import { hoverTitle, pointOnly } from './title.js';
+import { boxTarget, storable, textTarget } from './target.js';
 import { createArrange } from '../arrange.js';
 import { closeNote } from '../note-draft.js';
 import { isTheirs } from '../keyboard.js';
 import { keyOf, pageKey } from '../page-key.js';
 import { ownsNote, reviewerLabel, reviewerName, syncNew } from '../reviewer.js';
-import { pagePoint } from '../selector.js';
+import { pagePoint, pageRect } from '../selector.js';
 import { focusFirst, focusMode, noteElement, slotFront, Z } from '../ui.js';
 
 const EDITABLE = new Set(['feedback', 'voice']);
@@ -71,11 +75,26 @@ export function createNative({ endpoint, belongs = () => true, contextFor, copy 
   const here = () => notes.list().filter((n) => !cleared.has(n));
   const outline = createOutline(root);
 
+  let moving = null;
+  const cancelMove = () => { moving = null; root.querySelector('.sat-moving')?.remove(); };
+  flow.on(s => { if (!s.open || s.usePage || s.arranging) cancelMove(); });
+  document.addEventListener('show-and-tell:route', cancelMove);
   let spot = null; // the press the open comment began with (point.js)
-  const compose = (what, from = null) => { spot = from; return composer.open(what); };
+  const compose = (what, from = null) => { spot = from;
+    const move = moving;
+    cancelMove();
+    return composer.open({ ...what, move }); };
   const composer = createComposer({
     root, flow, outline, contextFor, page: pageKey, say,
     onTarget: (el, at) => addPicturePoint(spot, el, at),
+    async onMove(about, move) {
+      const { page: on, ...fields } = storable(about);
+      if (on !== pageKey()) throw new Error('Page changed');
+      onAdd(fields, { el: about.targetElement, spot, moving: true });
+      await move.save(fields);
+      await notes.refresh().catch(() => {});
+      say('Note moved. The conversation is unchanged.');
+    },
     onAdd(about, comment) {
       const { page: on, ...fields } = storable(about);
       const note = { ...fields, id: newId(), kind: 'feedback', comment, timestamp: Date.now(), reviewer: reviewerName() || undefined };
@@ -108,13 +127,16 @@ export function createNative({ endpoint, belongs = () => true, contextFor, copy 
   };
   const picker = createPicker({
     active: picking, yields: composer.yields,
-    onHover: (el, at) => {
+    layersFor: (el, from, place) => (flow.state.composing ? null : hoverLayers(el, from, place)),
+    onHover: (el, at, turned) => {
       if (!isElement(el) || !picking() || flow.state.composing) return outline.clear('hover');
-      const hit = at && hoverPart(el, at.x, at.y);
-      if (hit) outline.object('hover', el, partOf(hit), hit.label);
-      else outline.element('hover', 'hover', el, window.__SAT_NAME__?.(el) || labelOf(el));
+      const rung = turned?.rung || at && hoverPart(el, at.x, at.y) || el, title = hoverTitle(rung);
+      const hint = turned ? `${turned.at + 1} of ${turned.of}` : pointOnly(rung) ? 'Drag to mark a region' : 'Tab for layers';
+      if (partOf(rung)) outline.object('hover', rung.canvas, partOf(rung), title, hint);
+      else outline.element('hover', turned ? 'target' : 'hover', rung, title, hint);
+      if (turned) spoken.textContent = `${title}. ${hint}.`;
     },
-    onElement: (element, place, from) => compose({ element, place, objects: from?.objects, points: from?.points }, from),
+    onElement: (element, place, from, choice) => compose({ element, place, choice, objects: from?.objects, points: from?.points }, from),
     onWords: (range, words, doc) => { const about = textTarget(range, words, inWindow(doc)); if (about) compose({ about }); },
     onDraw: (r) => { if (r) outline.show('draw', 'box', () => [r]); else outline.clear('draw'); },
     onBox: (r, from) => compose({ about: boxTarget(r), place: { x: r.left, y: r.bottom } }, from),
@@ -187,7 +209,7 @@ export function createNative({ endpoint, belongs = () => true, contextFor, copy 
   function restore() { const list = away(); cleared.restore(list); redraw(); return list.length; }
   addEventListener('storage', () => { cleared.reload(); redraw(); }); // cleared or restored in another tab
   const bar = createBar({ root, flow, tools: [
-    { id: 'page', label: 'Use the page', icon: 'hand', on: (s) => s.usePage, press: () => flow.set({ usePage: !flow.state.usePage }) },
+    { id: 'page', label: 'Use the page', key: 'Hold Space', icon: 'hand', on: (s) => s.usePage, press: () => flow.set({ usePage: !flow.state.usePage }) },
     { id: 'layout', label: 'Layout mode', icon: 'layout', on: (s) => s.arranging, press: () => (flow.state.arranging ? stopArrange() : startArrange()) },
     { id: 'pause', label: 'Pause animations', icon: 'pause', on: (s) => s.paused, press: () => flow.set({ paused: !flow.state.paused }) },
     { id: 'markers', label: 'Hide markers', icon: 'eye', names: (s) => (s.markers ? 'Hide markers' : 'Show markers'), press: () => flow.set({ markers: !flow.state.markers }) },
@@ -196,6 +218,7 @@ export function createNative({ endpoint, belongs = () => true, contextFor, copy 
     { id: 'settings', label: 'Settings', icon: 'sliders', on: (s) => s.settings, press: () => flow.set({ settings: !flow.state.settings }) },
     { id: 'exit', label: 'Exit', key: 'Esc', icon: 'close', press: () => { if (composer.yields()) flow.set({ open: false }); } },
   ] });
+  const hold = createHold({ root, flow, drawing: () => picker.drawing });
   settings = createSettings({ root, bar: bar.bar, flow, hook, storage, copy, hidden: () => away().length, restore });
 
   // ---- keeping it all in step ----
@@ -218,7 +241,7 @@ export function createNative({ endpoint, belongs = () => true, contextFor, copy 
       if (!s.arranging) arrange.close();
     }
     sync();
-    if (s.usePage !== was.usePage || s.arranging !== was.arranging) document.dispatchEvent(new CustomEvent('show-and-tell:slot', { detail: { panel: slotFront() } })); // the mode buttons redraw on this
+    if (s.usePage !== was.usePage || s.peek !== was.peek || s.arranging !== was.arranging) document.dispatchEvent(new CustomEvent('show-and-tell:slot', { detail: { panel: slotFront() } })); // the mode buttons redraw on this
   });
   for (const e of ['show-and-tell:edit-change', 'show-and-tell:tweak-change', 'show-and-tell:slot', 'show-and-tell:voice-capture']) document.addEventListener(e, sync);
   document.addEventListener('show-and-tell:annotations-refresh', () => notes.refresh().catch(() => {}));
@@ -232,12 +255,27 @@ export function createNative({ endpoint, belongs = () => true, contextFor, copy 
     else compose({ about: { ...rest, targetElement: element, selectedText, drawn, rects: undefined } });
   });
 
+  // Tab goes through what is under a resting pointer. It stays the browser's own
+  // in a panel, a menu or a field, and for a reviewer already moving focus with
+  // it: from the first Tab that moved focus until the next press of the pointer.
+  let tabbing = false;
+  addEventListener('pointerdown', () => { tabbing = false; }, true);
+  function layerKey(e) {
+    if (e.key !== 'Tab' || e.altKey || e.ctrlKey || e.metaKey || e.defaultPrevented || e.isComposing) return;
+    const from = e.composedPath().find(isElement), body = !from || from === document.body || from === document.documentElement;
+    const free = body || (!tabbing && (!from.closest(CHROME) || !!from.closest('.sat-shell')));
+    if (free && !isTheirs(e) && !flow.state.settings && !slotFront() && picker.turn(e.shiftKey ? -1 : 1)) { e.preventDefault(); e.stopPropagation(); return; }
+    tabbing = true;
+  }
+
   // Last in line: whatever is in front (a menu, a panel, Tweak) takes Esc first
   // and stops it. `listen` is the guard's own (server/key-guard.js), so a key
   // hidden from the page's listeners is not hidden from this one.
   const listen = window.__SAT_KEYS__?.listen || EventTarget.prototype.addEventListener;
+  listen.call(document, 'keydown', layerKey, true);
   listen.call(document, 'keydown', (e) => {
     if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || isTheirs(e)) return;
+    if (moving) { cancelMove(); return; }
     if (picker.drawing) { picker.cancel(); return; }
     if (flow.state.composing) { if (!closeNote()) composer.close(); return; }
     if (flow.state.settings) { flow.set({ settings: false }); return; }
@@ -247,16 +285,47 @@ export function createNative({ endpoint, belongs = () => true, contextFor, copy 
   markers.render(notes.list());
   return {
     flow, root, notes,
+    reattach(note, save) {
+      if (!composer.yields() || elsewhere()) return false;
+      flow.set({open:true,usePage:false,arranging:false,settings:false});
+      cancelMove();
+      moving = { note, save };
+      const line = h('button',{ type:'button', class:'sat-moving sat-primary', onclick:cancelMove },'Choose a new target or drag a region · Cancel');
+      Object.assign(line.style,{position:'fixed',top:'12px',left:'50%',transform:'translateX(-50%)',maxWidth:'90vw',pointerEvents:'auto'});
+      root.append(line);
+      return true;
+    },
+    highlight(note, el) {
+      const key = 'jump', region = boxRegion(note), box = cleanBox(note.box);
+      if (region) {
+        outline.show(key,'target',()=>{
+          const r=pageRect(el);
+          return [{left:r.left+r.width*region.x0/100,top:r.top+r.height*region.y0/100,
+            width:r.width*(region.x1-region.x0)/100,height:r.height*(region.y1-region.y0)/100}];
+        });
+      } else if (el===document.documentElement && box && !box.of && /^region /.test(note.elementPath)) {
+        outline.show(key,'target',()=>[{left:box.x,top:box.y-scrollY,width:box.width,height:box.height}]);
+      } else if (partOf(note)) outline.object(key,el,partOf(note),note.element);
+      else if (note.point?.display) {
+        const {x,y} = note.point.display;
+        outline.show(key,'target',()=>{const r=pageRect(el);return [{left:r.left+r.width*x/100-12,top:r.top+r.height*y/100-12,width:24,height:24}];});
+      } else outline.element(key,'target',el);
+      clearTimeout(this.clearJump);
+      this.clearJump = setTimeout(()=>outline.clear(key),2600);
+    },
     setSession(session, on = pageKey()) { if (session?.id) sessions.set(on, session.id); notes.setSession(session, on); },
     ingest(payload) { notes.ingest(payload); arrange.ingest(payload); },
     turn() { stopArrange(); if (!composer.dirty) composer.close(); picker.cancel(); notes.turn(); },
     /** Give clicks back to the page, or take them again. */
-    usePage: (on = true) => flow.set({ usePage: on }),
+    usePage: (on = true) => flow.set({ usePage: on, peek: false }),
+    /** The page for as long as Space is held (keyboard.js). */
+    canHold: hold.can, hold: hold.set,
+    get holding() { return flow.state.peek; },
     /** A Send the server confirmed, with exactly the notes in it (review-tools.js). */
     sent: wentOut,
     stopArrange,
     get arranging() { return flow.state.arranging; },
-    get usingPage() { return flow.state.usePage; },
+    get usingPage() { return flow.state.usePage || flow.state.peek; },
     count: () => notes.list().filter(isOpen).length,
   };
 }

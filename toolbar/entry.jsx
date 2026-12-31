@@ -121,11 +121,11 @@ function mountNative() {
       note.viewport ||= viewport();
       if (captureContext) note.reviewContext ||= captureContext(note);
       Object.assign(note, takePoint(selection));
-      gameNote(note);
+      if (!selection.moving) gameNote(note);
       const at = note.playhead ? null : pointedPlayhead(note);
       if (at) note.playhead = at;
       // Counts it on the bar at once, before the server lists it.
-      review?.added(note);
+      if (!selection.moving) review?.added(note);
     },
     // Layout moves: what else is known about the page as the move is added, then the server's own copy.
     onArrange: (note) => {

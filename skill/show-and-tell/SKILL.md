@@ -37,7 +37,7 @@ S="$KIT/skill/show-and-tell/scripts"
 ## Preflight (write these down; cleanup depends on them)
 
 1. **Dev server:** its origin, and whether you started it.
-2. **Plugin already there?** `@kumar-lgtm/show-and-tell/vite`, `/astro` or `withShowAndTell` in the config means the review server runs inside the dev server. Don't run `serve` or `install`. `<name>` is the plugin's `name` option, else the sanitised `package.json` name (the dev server's log prints it).
+2. **Plugin already there?** `@kumar-lgtm/show-and-tell/vite`, `/astro` or `withShowAndTell` in the config means the review server runs inside the dev server. Don't run `serve` or `install`. `<name>` is the plugin's `name` option, otherwise use the name printed by the dev server. Separate copies may get a suffix.
 3. **Review server already running?** `st servers`. One for this `<name>` and origin: reuse it. Another project's on your port: never stop it; pick a free `--port` and pass it to both `serve` and `install`.
 4. **What you start:** keep a list (voice bridge, review server, dev server, loader line). At the end you stop and remove only those.
 
@@ -45,7 +45,9 @@ S="$KIT/skill/show-and-tell/scripts"
 
 For a fresh manual review on static HTML or a trusted Vite project with
 dependencies installed, run `st setup <project dir> --check`, then
-`st setup <project dir> --name <name>` in the background. This replaces
+`st setup <project dir>` in the background. Use its printed name for feedback.
+For an existing inbox pass `--name <name>`. Choose an export with `--entry`
+or a Storybook example with `--story`. See `$KIT/docs/agent-setup.md`. This replaces
 steps 2 and 3 below. Verify the printed URL, one toolbar and a real selection.
 For Three.js, try an individual part and confirm its pin on reload before
 writing a geometry adapter. See `$KIT/docs/annotation-engine.md`. Stop only

@@ -6,7 +6,8 @@
 //
 // It does what `install` + `serve` do, and works out what they ask for:
 //   - the dev server: the one answering on a usual port (--origin to choose);
-//   - the project name: package.json's, else the folder's (--name to choose);
+//   - the project name: package.json's, else the folder's, numbered when another copy
+//     of the project has it (--name to choose);
 //   - the review port: 55930, or the next free one when another project has it.
 // Ctrl+C stops the review server and takes the loader line out again (--keep leaves it).
 import { spawn, execFileSync } from 'node:child_process';
@@ -16,7 +17,8 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs, DEFAULT_PORT, portArg, originArg, UsageError, exitOnUsage } from './lib.mjs';
 import { validateAgent } from '../server/live-agent.js';
 import { provider } from '../server/providers.js';
-import { projectName, projectRoot } from '../server/project-name.js';
+import { projectRoot } from '../server/project-name.js';
+import { reviewName, identityNote } from '../server/review-identity.js';
 import { listServers } from '../server/registry.js';
 import { findDevServers, chooseOrigin, freePort } from '../server/start.js';
 import { stripLoader } from '../server/loader-strip.js';
@@ -31,13 +33,16 @@ const here = (f) => fileURLToPath(new URL(f, import.meta.url));
 // A path as you would type it from here: relative inside this folder, whole when it is somewhere else.
 const shown = (p) => { const r = relative(process.cwd(), p); return !r ? '.' : r.startsWith('..') ? p : r; };
 
-let args, dir, name, port, origin;
+let args, dir, name, port, origin, note = '';
 try {
   args = parseArgs(process.argv.slice(2), { boolean: ['route-hash', 'critique', 'layout-intent', 'storybook', 'keep', 'framed', 'game'] });
+  if (args.story && (!args.storybook || typeof args.story !== 'string' || !/^[\w-]+$/.test(args.story))) throw new UsageError('Use --story with a Storybook story id.');
   dir = resolve(args._[0] || '.');
   if (!existsSync(dir)) throw new UsageError(`${dir} does not exist`);
   const root = projectRoot(statSync(dir).isFile() ? resolve(dir, '..') : dir);
-  name = projectName(typeof args.name === 'string' ? args.name : '', root);
+  const explicit = typeof args.name === 'string' ? args.name : '';
+  name = reviewName(explicit, root);
+  if (!explicit) note = identityNote(name, root);
 
   const servers = listServers();
   const mine = servers.find((s) => s.name === name && s.kind !== 'share');
@@ -117,9 +122,10 @@ child.stdout.on('data', (d) => {
   console.log([
     `Show and tell is live for "${name}".`,
     ``,
-    `  Review at   ${origin}${storybook ? '  (open a story)' : ''}`,
+    `  Review at   ${origin}${storybook ? (args.story ? '/iframe.html?viewMode=story&id=' + args.story : '  (open a story)') : ''}`,
     `              The toolbar is in the bottom-right corner. Point at something and say what should change, then open Inbox to send.`,
     args.agent ? `  ${provider(args.agent).label.padEnd(12)}Send allows edits in ${src}. Open Inbox → Activity for progress.` : `  Read notes  show-and-tell feedback ${name} wait --src ${src}`,
+    ...(note ? [`  Name        ${note}`] : []),
     `  Loader in   ${shown(installed.file)}${installed.filtered ? '  (left out of commits)' : ''}`,
     ...installed.warnings.map((w) => `  ${w}`),
     ...(maybeGame() ? [maybeGame()] : []),

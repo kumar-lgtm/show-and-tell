@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Two views</title>
+<style>
+  body { margin:0; background:#fff9ee; color:#252035; font: 18px/1.5 system-ui }
+  main { padding:6vw; max-width:680px; margin:auto }
+  button, input { font: inherit; padding:8px 12px }
+  h1 { font-size:clamp(2rem,7vw,4rem); margin:16px 0 }
+  canvas { display:block; width:100%; margin:20px 0; background:#252035 }
+</style>
+</head>
+<body>
+<main>
+  <button id="next">Turn page</button>
+  <h1 id="heading">Morning</h1>
+  <p id="caption">Watch the light change.</p>
+  <canvas aria-label="Sky" width="680" height="220"></canvas>
+  <input aria-label="Name" placeholder="Your name">
+  <details><summary>Credits</summary><p id="credit">Studio team</p></details>
+</main>
+<script>
+let page = 1;
+function show(value) {
+  page = value === 2 ? 2 : 1;
+  document.querySelector('h1').textContent = page === 1 ? 'Morning' : 'Evening';
+  const ctx = document.querySelector('canvas').getContext('2d');
+  ctx.fillStyle = page === 1 ? '#e8bc72' : '#564980';
+  ctx.fillRect(0,0,680,220);
+  ctx.beginPath();
+  ctx.arc(page === 1 ? 190 : 490, 110, 58, 0, 2*Math.PI);
+  ctx.fillStyle = '#fff1c2';
+  ctx.fill();
+}
+document.querySelector('#next').onclick = () => show(3-page);
+show(page);
+window.__SHOW_AND_TELL__ = { ...window.__SHOW_AND_TELL__, view: {
+  state: () => ({page}),
+  restore: async state => { await new Promise(done => setTimeout(done, 150)); show(state.page); }
+}};
+</script>
+</body>
+</html>

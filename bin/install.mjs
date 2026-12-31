@@ -9,7 +9,7 @@
 // A project dir installs into the app's entry file (CANDIDATES below). Storybook's
 // .storybook/preview-head.html is used only with --storybook, or when there is no
 // app entry. The loader URL carries the project name (--name, default: the
-// package.json name) so a review server for another project refuses the page.
+// package.json name, numbered when another copy has it) so a review server for another project refuses the page.
 // A file the installer had to create is marked as such, and --remove deletes
 // only those; files keep their own line endings (CRLF stays CRLF).
 //
@@ -21,7 +21,8 @@ import { join, resolve, extname, basename, dirname } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { parseArgs, DEFAULT_PORT, portArg, UsageError, exitOnUsage } from './lib.mjs';
 import { beforeScripts, loaderGate, loaderUrl as loaderUrlFor } from '../server/loader-tag.js';
-import { projectName, projectRoot } from '../server/project-name.js';
+import { projectRoot } from '../server/project-name.js';
+import { reviewName, identityNote } from '../server/review-identity.js';
 import { START, END, stripLoader, hasLoader } from '../server/loader-strip.js';
 import { addCommitFilter, removeCommitFilter } from '../server/git-filter.js';
 import { serverOn } from '../server/registry.js';
@@ -76,7 +77,6 @@ const storybook = basename(file) === 'preview-head.html';
 const jsx = ['.tsx', '.jsx', '.js', '.ts'].includes(ext);
 let src = created ? '' : readFileSync(file, 'utf8');
 const root = projectRoot(statSync(target).isFile() ? dirname(target) : target);
-const name = projectName(args.name, root);
 
 const strip = (text) => stripLoader(text, file);
 const inGitRepo = (f) => { try { execFileSync('git', ['-C', resolve(f, '..'), 'rev-parse', '--is-inside-work-tree'], { stdio: 'ignore' }); return true; } catch { return false; } };
@@ -98,6 +98,7 @@ if (args.remove) {
   process.exit(0);
 }
 
+const name = reviewName(args.name, root); // after --check and --remove, which claim nothing
 const loaderUrl = loaderUrlFor(port, name);
 const anchor = jsx ? '</body>' : '</head>';
 // preview-head.html is a fragment Storybook puts into the preview's <head>: the block goes at its end.
@@ -148,7 +149,11 @@ if (filtered) console.log(`${basename(file)} is tracked by git: commits leave th
 else if (tracked) console.log(`⚠ ${basename(file)} is tracked by git — run with --remove before committing.`);
 // A file install created is untracked, so nothing strips it: `git add -A` would commit the loader line.
 else if (created && inGitRepo(file)) console.log(`⚠ ${basename(file)} is new and not tracked by git: \`git add -A\` would commit it with the loader line. Run with --remove before committing.`);
-if (!args.name) console.log(`Project name "${name}" (from ${root}). Pass --name to choose another; serve and feedback must use the same one.`);
+if (!args.name) {
+  console.log(`Project name "${name}" (from ${root}). Pass --name to choose another; serve and feedback must use the same one.`);
+  const note = identityNote(name, root);
+  if (note) console.log(note);
+}
 const running = serverOn(port);
 if (running && running.name !== name) console.log(`⚠ The review server on port ${port} is "${running.name}", not "${name}": it will refuse this page. Use --name ${running.name}, or start a server for "${name}" on a free --port.`);
 else if (running) console.log(`Review server for "${name}" is already running on ${port}.`);

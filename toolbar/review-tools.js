@@ -1,4 +1,3 @@
-import { noteHints, pickTarget } from '../server/target.js';
 import { agentName } from './agent-name.js';
 import { createHost, markChrome, threadCSS, paintThread, slotPanel, Z, failMessage, statusOf, placeNearToolbar, placeToast, slotFront, toolbarShell, holdFocus, focusFirst, focusKeeper, focusMode, onScreen, CLOSE_ICON } from './ui.js';
 import { focusInto } from './a11y.js';
@@ -17,6 +16,7 @@ import { activityHeader } from './agent-work.js';
 import { MARK, BUB } from './brand-art.js';
 import { typing, isTheirs, setCommands, keyFor, setKeys, askWhichKeys, launcherName } from './keyboard.js';
 import { parameters, variations } from './variations.js';
+import { returnToNote } from './return.js';
 import { reviewContext } from './review-context.js';
 import { keysCSS, paintKeys, stopWaiting, launcherHint } from './keys-panel.js';
 import { reopenNote, installNoteDraft } from './note-draft.js';
@@ -119,7 +119,17 @@ export function createReviewTools({ endpoint, sessionId, editMode, copyView = tr
   const connected = () => connection && activity()?.connection === connection;
   const liveLabel = { review: 'Check result', working: 'Working', queued: 'Queued', failed: 'Needs review', 'needs-input': 'Question', resolved: 'Done', changed: 'Not sent', withdrawn: 'Withdrawn' };
   const liveJob = a => connected() && activity().notes?.find(j => j.id === a.id && j.revision === revision(a));
-  let sending = false;
+  let sending = false, lost = null, jump = 0;
+  const jumpKey = 'sat-jump:' + String(window.__SAT_PROJECT__ || '');
+  function resumeJump() {
+    try {
+      const saved=JSON.parse(sessionStorage.getItem(jumpKey));
+      if (!saved || saved.path!==pageKey() || Date.now()-saved.at>15000) return;
+      sessionStorage.removeItem(jumpKey);
+      const note=rows.find(n=>n.id===saved.id);
+      if (note) setTimeout(()=>locate(note),150);
+    } catch { /* Storage may be disabled. The inbox still works. */ }
+  }
   const project = localHandoff && typeof window.__SAT_PROJECT__ === 'string' ? window.__SAT_PROJECT__ : '';
   // All text needs the review server's copy view; a host without one passes copyView:false.
   const canCopyView = copyView !== false && !!endpoint;
@@ -485,7 +495,7 @@ ${keysCSS}
     markers: toggleMarkers, copy: clickBarTool('Copy feedback'),
   });
   function openKeys() { setMore(false); setSheet(false); open('keys'); requestAnimationFrame(() => panel.querySelector('.key-set button')?.focus({ preventScroll: true })); }
-  installNoteDraft(() => keyFor('comment'));
+  installNoteDraft(() => keyFor('comment'), localHandoff);
   // T was Edit text, N was Comment. Someone who knew those keys is told once, and can have them back.
   function whichKeys() {
     if (!askWhichKeys()) return;
@@ -1220,7 +1230,7 @@ ${keysCSS}
       for (const [key, a] of added) if (idsOf(a).some(id => known.has(id)) || Date.now() - a.seen > 15000) added.delete(key);
     } catch { if (!quiet) error = 'Feedback could not load. Retry when connected.'; }
     if (version !== refreshVersion) return;
-    loading = false; updateButtons();
+    loading = false; updateButtons(); if (rows.length) resumeJump();
     if (again) { again = false; setTimeout(() => refresh(true), 0); }
     if (quiet && !mode) return;
     if (!focused && !saving) render(); else renderMessage();
@@ -1444,6 +1454,10 @@ ${keysCSS}
     const tweaks=tweak()?.drafts?.()||[];
     const openCount=questions.length+crit+drafts.length+tweaks.length+waiting.length+withAgent.length;
     ui.el('count').textContent=openCount?(work ? String(openCount) : `${openCount} open`):'';
+    if (project && !work) {
+      const identity = document.createElement('div'); identity.className='hint'; identity.textContent='Project · ' + project;
+      identity.style.overflowWrap='anywhere'; body.append(identity);
+    }
     if(!openCount&&!done.length&&!loading){
       const p=document.createElement('p');p.className='empty hint';
       const title=document.createElement('strong'), filtered=who==='mine'&&allRows().length;
@@ -1524,6 +1538,33 @@ ${keysCSS}
       ...(live&&own?[...(a.tweak?[]:[iconButton('revise','Edit',()=>editAnnotation(row,a))]),!handoff.contains(a)?iconButton('reject','Delete',()=>confirmRemove(row,a,false)):iconButton('reject','Withdraw',()=>confirmRemove(row,a,true))]:[]),
       locateButton(()=>locate(a))),a));
     if(a.edit)diff(row,a.edit.from,a.edit.to);else if(a.tweak)tweakDiff(row,a.tweak);else {const text=document.createElement('p');text.className='copy';text.textContent=a.note||a.comment||`${a.kind} change`;row.append(text);}
+    const t = a.playhead?.time;
+    const label = [a.three || a.surface ? a.element : '', Number.isFinite(t) ? Math.floor(t/60) + 'm ' + (t%60).toFixed(2) + 's' : ''].filter(Boolean).join(' · ');
+    if (label) { const detail=document.createElement('div'); detail.className='hint'; detail.textContent=label; row.append(detail); }
+    if (lost?.id === a.id) {
+      const help = document.createElement('div'); help.className='hint'; help.setAttribute('role','status');
+      help.textContent = lost.issue;
+      if (localHandoff && a.game) {
+        const img = document.createElement('img'); img.alt='Saved game frame';
+        img.style.cssText='display:block;width:100%;margin-top:8px;border-radius:6px';
+        img.onerror=()=>img.remove(); img.src=endpoint+'/pictures/'+encodeURIComponent(a.id)+'/moment';
+        help.append(img);
+      }
+      if (localHandoff && own && live && a.kind==='feedback' && !a.proof && !a.media && !a.game && !handoff.contains(a)) {
+        const move = button('Reattach', () => {
+          const id = sessionId;
+          if (window.__SAT_NATIVE__?.reattach(a, async fields => {
+            await request('annotations/' + encodeURIComponent(a.id),'PATCH',{
+              reattach:fields, sessionId:id, expectedUpdatedAt:a.updatedAt, reviewer:reviewerName()
+            });
+            lost=null;
+            document.dispatchEvent(new CustomEvent('show-and-tell:annotations-refresh'));
+          })) open(null);
+        },'ghost');
+        help.append(document.createTextNode(' '),move);
+      }
+      row.append(help);
+    }
     const replay = (connection || localHandoff) && cleanReplay(a.reviewContext?.replay);
     if (replay && live && own && !handoff.contains(a)) {
       const steps = document.createElement('div'); steps.className = 'hint replay-steps';
@@ -1588,7 +1629,9 @@ ${keysCSS}
     row.append(actions);return row;
   }
   const answerDrafts=new Map();
-  function goTo(a){ try { const u=new URL(a.page,location.href); if(u.origin===location.origin){ location.assign(u.href); return; } } catch {} error='That page is on a different address.';renderMessage(); }
+  function goTo(a){ try { const u=new URL(a.page,location.href); if(u.origin===location.origin){
+      try { sessionStorage.setItem(jumpKey,JSON.stringify({id:a.id,path:keyOf(u.href),at:Date.now()})); } catch {}
+      location.assign(u.href); return; } } catch {} error='That page is on a different address.';renderMessage(); }
   document.addEventListener('keydown', e => {
     if (mode !== 'inbox' || focused || e.key !== 'Enter' || !(e.metaKey || e.ctrlKey) || e.repeat || e.isComposing || typing(e)) return;
     if (!e.composedPath().includes(panel) && e.target !== dock?.querySelector('[data-review=inbox]')) return;
@@ -1859,10 +1902,23 @@ ${keysCSS}
   // it dropped focus to the page. It is marked busy instead; act() ignores a
   // second press while saving.
   async function act(work) {if(saving)return;saving=true;error='';renderMessage();const held=ui.root.activeElement;panel.querySelectorAll('button').forEach(b=>{if(b===held)b.setAttribute('aria-disabled','true');else b.disabled=true;});try{await work();document.dispatchEvent(new CustomEvent('show-and-tell:annotations-refresh'));}catch(e){error=e.message;}finally{saving=false;panel.querySelectorAll('button').forEach(b=>{b.disabled=false;b.removeAttribute('aria-disabled');});switchView.disabled=!!focused;if(!error)await refresh();renderMessage();}}
-  function locate(a) {
+  async function locate(a) {
+    const token=++jump, path=pageKey(), active=()=>token===jump && pageKey()===path;
+    lost=null;
     if(!belongsToViewport(a)) { simulator.choose(a.viewport?.name || (a.viewport.width<768?'mobile':a.viewport.width<1200?'tablet':'desktop'),a);return; }
-    const node = a.node || pickTarget([a.elementPath, a.selector, a.fullPath], noteHints(a));
-    if(node){open(null);node.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'center'});const previous=node.style.outline;node.style.outline='2px solid #FF5436';node.style.outlineOffset='2px';setTimeout(()=>node.style.outline=previous,1800);}else {error='This element is no longer on the page. The original feedback is kept in the inbox.';renderMessage();}
+    let found;
+    try { found = await returnToNote(a,active,localHandoff || !!connection); }
+    catch { found={issue:'This view could not be restored. Your feedback is still in the inbox.'}; }
+    if (!active()) return;
+    if (found.el) {
+      open(null);
+      window.__SAT_NATIVE__?.highlight(a,found.el);
+      if (found.hint) showToast(document.createTextNode(found.hint));
+    } else if (found.issue) {
+      lost={id:a.id,issue:found.issue};
+      if (!mode) open('inbox'); else render();
+      showToast(document.createTextNode(found.issue));
+    }
   }
   document.addEventListener('show-and-tell:edit-change',()=>{updateButtons();if(!editMode?.active&&mode==='edits')open(null,{keepFocus:true});else if(editMode?.active&&!mode)open('edits');else if(mode==='edits'&&!focused&&!saving)render();});
   document.addEventListener('show-and-tell:annotations-refresh',()=>{if(mode)refresh();});

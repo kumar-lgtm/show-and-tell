@@ -8,16 +8,17 @@
  *
  *   open       the bar is open
  *   usePage    the reviewer has handed clicks back to the page, bar still open
+ *   peek       the same, only while Space is held (keyboard.js)
  *   composing  a comment box is on screen
  *   markers    the reviewer wants markers drawn
  *   settings   the Settings panel is open
  *   arranging  Layout moves has the page (arrange.js)
  *   paused     the page's animations are held
  */
-export const START = Object.freeze({ open: false, usePage: false, composing: false, markers: true, settings: false, arranging: false, paused: false, theme: 'dark' });
+export const START = Object.freeze({ open: false, usePage: false, peek: false, composing: false, markers: true, settings: false, arranging: false, paused: false, theme: 'dark' });
 
 /** `other` is true while another of our tools (Edit text, Tweak, Talk) owns the page. */
-export const canPick = (s, other = false) => s.open && !s.usePage && !s.arranging && !other;
+export const canPick = (s, other = false) => s.open && !s.usePage && !s.peek && !s.arranging && !other;
 export const markersOn = (s) => s.open && s.markers;
 
 /** What follows from a change: closing the bar puts away what only made sense inside it. */
@@ -25,6 +26,7 @@ export function next(state, patch) {
   const s = { ...state, ...patch };
   if (!s.open) { s.settings = false; s.usePage = false; }
   if (!s.open || s.usePage) s.arranging = false;
+  if (!s.open || s.usePage || s.composing || s.arranging || s.settings) s.peek = false;
   return s;
 }
 

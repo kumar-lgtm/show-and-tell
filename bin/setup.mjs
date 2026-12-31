@@ -2,16 +2,18 @@
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { parseArgs, DEFAULT_PORT, portArg, assertSlug } from './lib.mjs';
-import { planSetup, setupGate } from '../server/setup.js';
-import { projectName } from '../server/project-name.js';
+import { readPlainFile } from '../server/plain-file.js';
+import { planSetup, setupGate, previewPolicy } from '../server/setup.js';
+import { reviewIdentity, identityNote } from '../server/review-identity.js';
+import { previousLaunch, rememberLaunch, previewOrigin } from '../server/launch.js';
 import { freePort, portFree } from '../server/start.js';
-import { acquireReviewServer } from '../server/dev-server.js';
+import { acquireReviewServer, toolbarConfig } from '../server/dev-server.js';
 import { createPages } from '../server/pages.js';
 import { listServers } from '../server/registry.js';
 
-const usage = `usage: show-and-tell setup [project or HTML file] [--name project] [--port review-port] [--origin http://localhost:5173] [--check]
+const usage = `usage: show-and-tell setup [project or HTML file] [--name project] [--port review-port] [--origin http://localhost:5173] [--check] [--entry relative.html] [--story id] [--game | --no-game] [--fresh] [--view adapter.js] [--preview-policy]
   Serves static HTML or starts the project's installed Vite with a dev-only loader.
   Use only with trusted projects. --origin uses start with a running server.
   --check reports the plan without importing project code or starting a server.`;
@@ -22,29 +24,64 @@ async function stop() {
   await review?.release();
 }
 async function main() {
-  const args = parseArgs(process.argv.slice(2), { boolean: ['check', 'help'] });
+  const args = parseArgs(process.argv.slice(2), { boolean: ['check', 'help', 'game', 'no-game', 'fresh', 'preview-policy'] });
   if (args.help || args._.includes('-h')) return console.log(usage);
   if (
     args._.length > 1 ||
-    Object.keys(args).some((k) => !['_', 'name', 'port', 'origin', 'check'].includes(k)) ||
-    ['name', 'port', 'origin'].some((k) => args[k] === true)
+    Object.keys(args).some((k) => !['_', 'name', 'port', 'origin', 'check', 'entry', 'story', 'game', 'no-game', 'fresh', 'view', 'preview-policy'].includes(k)) ||
+    (args.game && args['no-game']) || ['name', 'port', 'origin', 'entry', 'story', 'view'].some((k) => args[k] === true)
   )
     throw new Error(usage);
-  const target = args._[0] || '.';
-  const { root, entry, mode, framework, libraries, canvas } = planSetup(target, args.origin);
-  const name = assertSlug(args.name ?? projectName('', root));
+  // Remember the same project after changing into its working directory.
+  const target = resolve(args._[0] || '.');
+  if (args.origin && !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/.test(args.origin))
+    throw new Error('Use a local preview origin, e.g. http://localhost:2368');
+  const saved = args.fresh ? {} : previousLaunch(target);
+  const options = {
+    entry: args.entry || (!args.origin && !args.story && saved.entry),
+    story: args.story || (!args.entry && !args.origin && saved.story),
+    game: args.game ? true : args['no-game'] ? false : saved.game,
+  };
+  const plan = planSetup(target, args.origin, options);
+  const { root, entry, mode, framework, libraries, canvas, kind, game, storybook } = plan;
+  if (args.view && (mode === 'server' || !/\.js$/i.test(args.view))) throw new Error('Use --view with a trusted local .js file and a static or Vite preview.');
+  if (args['preview-policy'] && mode !== 'static') throw new Error('--preview-policy is only for local static exports.');
+  // Explicit, local browser code only. Never discover or remember a script.
+  const view = args.view ? readPlainFile(args.view, {max:65536}).toString('utf8') : '';
+  if (/<\/script/i.test(view)) throw new Error('A view adapter must not include script tags.');
+  const name = assertSlug(args.name ?? reviewIdentity(root, { check: !!args.check || ['choose','build'].includes(mode) }));
   const requested = args.port === undefined ? DEFAULT_PORT : portArg(args.port, DEFAULT_PORT);
-  const route = { server: 'existing dev server', vite: 'Vite dev server', static: 'read-only HTML preview' }[mode];
+  const route = { server: 'existing dev server', vite: 'Vite dev server', static: 'read-only HTML preview',
+    choose: 'choose a preview', build: 'custom build' }[mode];
   console.log(`Show and tell · ${name} · ${route}`);
-  const signals = [framework, ...libraries, canvas && 'canvas'].filter(Boolean);
+  if (!args.name && identityNote(name, root)) console.log("  " + identityNote(name, root));
+  const signals = [kind, framework, ...libraries, canvas && 'canvas', game && 'game controls'].filter(Boolean);
   if (signals.length) console.log('  Detected    ' + signals.join(', '));
+  if (mode === 'choose' || mode === 'build') {
+    console.log(mode === 'build' ? '  Run the project build first, then use setup on the output HTML file or --origin on its preview.'
+      : '  Select one with --entry. Your choice is remembered.\n' + plan.choices.map(p => '    --entry ' + JSON.stringify(p)).join('\n'));
+    if (!args.check) process.exitCode = 2;
+    return;
+  }
   if (mode === 'server') {
-    if (args.check)
-      return console.log('  Start your dev server first. Pass --origin to select it. The local loader is temporary.');
-    if (!args.origin) throw new Error('Start the project’s dev server and run setup again with --origin and its local URL.');
+    const tip = 'Start ' + (kind || 'your dev server') + ' first. Pass --origin to select it. The local loader is temporary.';
+    if (args.check) return console.log('  ' + tip);
+    const origin = args.origin || await previewOrigin(kind, saved.origin);
+    if (!origin) throw new Error(tip);
+
+    process.argv = [...process.argv.slice(0,2), target, '--origin', origin, '--name', name,
+      ...(args.port ? ['--port', args.port] : []), ...(storybook ? ['--storybook'] : []), ...(options.story ? ['--story',options.story] : []), ...(game ? ['--game'] : [])];
+    rememberLaunch(target, { origin: new URL(origin).origin, story: options.story, game: options.game });
     return import('./start.mjs');
   }
+  console.log('  Entry       ' + plan.selected + (plan.storyId ? ' · ' + plan.storyId + ' (change with --story)' : ''));
+  if (kind === 'HyperFrames') console.log('  Film        Use --entry review.html for renders, --entry index.html for the composition, or --origin for a running preview.');
+  if (game) console.log('  Game        Close the toolbar to play. Use --no-game to keep the page running.');
   console.log('  Project     In-memory loader. Same-origin frames share one toolbar.');
+  if (plan.policy && !args['preview-policy']) {
+    console.log('  Policy      This page may block the toolbar. For a trusted offline export use --preview-policy to allow this local review origin.');
+
+  }
   if (args.check) return;
   // The in-process server resolves All text, agent source pointers and
   // freshness against cwd. Vite config files also expect the project root.
@@ -53,7 +90,8 @@ async function main() {
   if (existing)
     throw new Error(`A review named "${name}" is running on port ${existing.port}. Reuse it or pass a different --name.`);
   const port = args.port ? requested : await freePort(requested);
-  const gate = setupGate({ port, name });
+  const controls = game || options.game === false ? game : undefined;
+  const gate = setupGate({ port, name, game: controls }) + (view ? '\n;(()=>{\n' + view + '\n})();' : '');
   let url,
     provided = false;
   if (mode === 'vite') {
@@ -71,7 +109,7 @@ async function main() {
         if (config.server.https || config.server.middlewareMode) throw new Error('Use --origin for this Vite configuration.');
       },
       transformIndexHtml() {
-        if (!provided) return [{ tag: 'script', children: gate, injectTo: 'head-prepend' }];
+        if (!provided || view) return [{ tag: 'script', children: provided ? view : gate, injectTo: 'head-prepend' }];
       },
     };
     app = await vite.createServer({
@@ -86,8 +124,9 @@ async function main() {
     });
     await app.listen();
     url = app.resolvedUrls.local[0];
+    if (options.entry) url = new URL(options.entry.split('/').map(encodeURIComponent).join('/'), url).href;
   } else {
-    const page = createPages({ target: entry, gate });
+    const page = createPages({ target: entry, gate, directory: plan.exported ? undefined : root, transform: args['preview-policy'] ? html => previewPolicy(html, port) : undefined });
     const server = createServer(page.handler);
     await new Promise((ok, no) => server.once('error', no).listen(0, '127.0.0.1', ok));
     app = {
@@ -98,10 +137,13 @@ async function main() {
     };
     url = 'http://127.0.0.1:' + server.address().port + page.first;
   }
-  if (!provided) review = await acquireReviewServer({ name, port, origins: [new URL(url).origin] });
+  if (plan.storyId) url += '?viewMode=story&id=' + encodeURIComponent(plan.storyId);
+  const config = toolbarConfig({ game: controls, framed: storybook, routeKey: storybook ? 'id' : null });
+  if (!provided) review = await acquireReviewServer({ name, port, config, origins: [new URL(url).origin] });
   const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(15000) });
   if (!response.ok || !(await response.text()).includes('__SAT_THREE__'))
     throw new Error('No early observer at ' + url + '. Check the app’s HTML entry or use --origin.');
+  rememberLaunch(target, { entry: options.entry, story: options.story, game: options.game });
   console.log('  Review at   ' + url);
   console.log('  Shortcuts   C to comment, E to edit text, backquote (`) to toggle the toolbar');
   console.log(

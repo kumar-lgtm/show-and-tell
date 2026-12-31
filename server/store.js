@@ -124,7 +124,7 @@ export function handle(request, name, rest, { remote = false } = {}) {
   const json = (body, status = 200, headers = {}) => Response.json(
     remote ? JSON.parse(JSON.stringify(body, sharedField)) : body, { status, headers });
   return handleReviewApi({
-    request, env: database(name), site: { id: name, reviewEnabled: true }, rest, json,
+    request, remote, env: database(name), site: { id: name, reviewEnabled: true }, rest, json,
     apiError: (error, status) => json({ error }, status), now: () => Date.now() / 1000,
   });
 }

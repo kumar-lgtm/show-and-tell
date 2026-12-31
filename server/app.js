@@ -22,6 +22,8 @@ import { editTarget } from './apply.js';
 import { placeCopy } from './copy-place.js';
 import { checkCopyEdits, relativeParts } from './copy-edit.js';
 import { createFreshness } from './freshness.js';
+import { picturesOf } from './pictures.js';
+import { basename as pictureName } from 'node:path';
 import { shotFile, storeShot } from './shots.js';
 import { openProject } from './agent.js';
 import { bundleResponse } from './bundle.js';
@@ -370,6 +372,13 @@ document.head.appendChild(s);
       // What a stopped game looked like when a note was left (toolbar/game.js): pictures only the page can take.
       const picture = /^\/__ag\/pictures\/([\w.%-]{1,200})\/(moment|strip)$/.exec(path);
       if (picture) {
+        if (req.method === 'GET' && !remote && /^[a-zA-Z0-9_-]{1,80}$/.test(picture[1])) {
+          const path = picturesOf(name,picture[1])[picture[2]];
+          const found = path && shotFile(name,picture[1],pictureName(path),true);
+          if (!found) return send(res,404,{error:'No saved frame.'});
+          res.writeHead(200, { 'Content-Type':found.type, 'Cache-Control':'no-store' });
+          return res.end(readFileSync(found.path));
+        }
         if (req.method !== 'POST' || remote || !origin) return send(res, 403, { error: 'Only from the page being reviewed.' });
         const id = decodeURIComponent(picture[1]), note = openProject(name, { src }).get(id);
         if (!note?.game || note.author === 'agent') return send(res, 404, { error: 'No such note.' });

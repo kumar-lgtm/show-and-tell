@@ -41,7 +41,8 @@
 import { resolve } from 'node:path';
 import { parseArgs, positiveNumber, UsageError, assertSlug, STORE } from './lib.mjs';
 import { openProject, unknownProject, projects, isOpen, SEVERITIES } from '../server/agent.js';
-import { projectName, projectRoot } from '../server/project-name.js';
+import { defaultName, projectRoot } from '../server/project-name.js';
+import { knownIdentity, isClaimed } from '../server/review-identity.js';
 import { createChecker, renderVerdict, renderRecord } from '../server/check.js';
 import { provider } from '../server/providers.js';
 import { applyEdits, renderApply } from '../server/apply.js';
@@ -70,13 +71,15 @@ if (process.argv.slice(2).some((a) => a === '--help' || a === '-h')) { console.l
 const args = parseArgs(process.argv.slice(2), { boolean: ['all', 'sent', 'replace', 'yes', 'github', 'agent', 'create', 'same-target', 'shot', 'plan', 'before', 'after', 'anyway', 'human'], repeat: ['goal'] });
 // In a project's own folder the name can be left out: `feedback wait`,
 // `feedback resolve <id> "…"`. It is the name `start` and `install` give the
-// project (package.json's, else the folder's), used only when notes exist under it.
+// project, used only when notes exist under it. A folder that was never given one
+// falls back to its default name, unless that belongs to another copy.
 let positionals = args._;
 if (!positionals.length || COMMANDS.has(positionals[0])) {
   try {
-    const here = projectName('', projectRoot(process.cwd()));
+    const root = projectRoot(process.cwd()), base = defaultName(root);
+    const here = knownIdentity(root) || (isClaimed(base) ? null : base);
     const named = positionals.length ? openProject(positionals[0]).exists() : false; // a project really called "list" keeps its name
-    if (!named && openProject(here).exists()) {
+    if (!named && here && openProject(here).exists()) {
       positionals = [here, ...positionals];
       // Said every time: the store is keyed by name alone, so a stale or same-named project would otherwise be used silently.
       console.error(`(project "${here}", from this folder)`);

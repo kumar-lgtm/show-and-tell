@@ -1022,9 +1022,16 @@ export function createTweak({ endpoint, sessionId, context }) {
     schedule();
     document.dispatchEvent(new CustomEvent('show-and-tell:tweak-change', { detail: { active, count: count() } }));
   }
+  let lent = false;
+  /** Space is held (keyboard.js): the page gets its clicks, drafts stay painted, then picking goes on. */
+  function lend(on) {
+    if (lent === (on = !!on && active)) return;
+    lent = on; listen(!on); hoverEl = null; schedule();
+  }
   function toggle(on) {
     const next = on === undefined ? !active : !!on;
     if (next === active) return;
+    lent = false;
     active = next;
     if (active) {
       if (window.__SAT_EDIT__?.active) window.__SAT_EDIT__.toggle(false);
@@ -1054,7 +1061,9 @@ export function createTweak({ endpoint, sessionId, context }) {
   const api = {
     get active() { return active; },
     get count() { return count(); },
-    toggle, save, undo, select, close,
+    /** Its panel is open on an element. */
+    get selected() { return !!target; },
+    lend, toggle, save, undo, select, close,
     drafts: () => [...drafts.values()].map(payloadOf),
     // From a critique suggestion (critique.js Use this change): one property
     // to one value, as a draft the reviewer can still adjust. Px lengths and

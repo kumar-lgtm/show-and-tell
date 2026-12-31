@@ -604,7 +604,7 @@ export async function handleReviewApi(ctx) {
   }
 }
 
-async function route({ request, env, site, token, rest, json, apiError, now, onEvent }) {
+async function route({ request, remote = false, env, site, token, rest, json, apiError, now, onEvent }) {
   if (!site.reviewEnabled) return apiError("review is not enabled for this project", 404);
 
   const ts = now();
@@ -1134,6 +1134,33 @@ async function route({ request, env, site, token, rest, json, apiError, now, onE
       // again for the next Send (review-tools.js counts revisedAt). A re-sync
       // that changes nothing leaves it alone.
       const prior = annotationView(row);
+      // Reattaching changes a feedback note's location only. Preserve the
+      // author, discussion and identity. Never move an existing proof.
+      if ("reattach" in body) {
+        const t = body.reattach, by = cleanReviewer(body.reviewer);
+        if (remote || (prior.reviewer && prior.reviewer.toLowerCase() !== by?.toLowerCase()))
+          return apiError("only the local reviewer can move this note",403);
+        if (row.kind !== "feedback" || prior.proof || prior.game || prior.media || prior.updatedAt !== body.expectedUpdatedAt ||
+            body.sessionId !== row.session_id || sets.length || body.removeReplay)
+          return apiError("note changed or cannot be moved",409);
+        if (!t || typeof t.elementPath !== 'string' || !t.elementPath.trim() || t.elementPath.length > 2048 ||
+            typeof t.element !== 'string' || !Number.isFinite(t.x) || !Number.isFinite(t.y))
+          return apiError("choose a new target",422);
+        updatedPayload ||= parseStored(row.payload, {});
+        if (!updatedPayload || typeof updatedPayload !== 'object' || Array.isArray(updatedPayload)) return apiError("unavailable note",409);
+        for (const key of ['element','elementPath','selector','fullPath','x','y','isFixed','isMultiSelect','boundingBox','nearbyText',
+          'cssClasses','selectedText','nth','three','surface','box','point','viewport','playhead','reviewContext']) delete updatedPayload[key];
+        for (const key of ['x','y','isFixed','isMultiSelect','boundingBox','nearbyText','cssClasses','selectedText','viewport'])
+          if (t[key] !== undefined) updatedPayload[key] = t[key];
+        const point = cleanPoint(t.point);
+        const three = point?.of === 'canvas' ? cleanThree(t.three) : undefined;
+        const surface = !three && t.surface ? cleanSurface(t.surface) : undefined;
+        Object.assign(updatedPayload, {element: t.element.slice(0,256), elementPath:t.elementPath, nth:cleanNth(t.nth),
+          point, three, surface, box:cleanBox(t.box), playhead:cleanPlayhead(t.playhead),
+          reviewContext:t.reviewContext && {...t.reviewContext,replay:cleanReplay(t.reviewContext.replay)}});
+        sets.push('element = ?', 'element_path = ?');
+        binds.push(updatedPayload.element,t.elementPath);
+      }
       if (body.removeReplay === true) {
         const by = cleanReviewer(body.reviewer);
         if (prior.reviewer && prior.reviewer.toLowerCase() !== by?.toLowerCase()) return apiError("this note belongs to another reviewer", 403);
@@ -1141,7 +1168,7 @@ async function route({ request, env, site, token, rest, json, apiError, now, onE
         updatedPayload ||= parseStored(row.payload, {});
         delete updatedPayload.reviewContext.replay;
       }
-      const revised = body.removeReplay === true || ("elementPath" in body && body.elementPath !== row.element_path)
+      const revised = !!body.reattach || body.removeReplay === true || ("elementPath" in body && body.elementPath !== row.element_path)
         || ("comment" in body && String(body.comment ?? "").slice(0, MAX_COMMENT) !== (row.comment ?? ""))
         || ("note" in body && (body.note == null ? null : String(body.note).slice(0, MAX_COMMENT)) !== (row.note ?? null))
         || ("edit" in body && row.kind === "edit" && body.edit?.to !== prior.edit?.to)
@@ -1153,8 +1180,8 @@ async function route({ request, env, site, token, rest, json, apiError, now, onE
       if (updatedPayload) { sets.push("payload = ?"); binds.push(fitPayload(updatedPayload)); }
       if (!sets.length) return json(annotationView(row));
       sets.push("updated_at = ?");
-      binds.push(ts, row.id);
-      const guard = body.removeReplay === true ? " AND updated_at = ? AND payload = ? AND status = ?" : "";
+      binds.push(body.reattach ? Math.max(ts, row.updated_at + 0.001) : ts, row.id);
+      const guard = body.reattach || body.removeReplay === true ? " AND updated_at = ? AND payload = ? AND status = ?" : "";
       if (guard) binds.push(row.updated_at, row.payload, row.status);
       const saved = await env.DB.prepare(`UPDATE ag_annotations SET ${sets.join(", ")} WHERE id = ?${guard}`).bind(...binds).run();
       if (guard && !saved.changes) return apiError("note changed", 409);

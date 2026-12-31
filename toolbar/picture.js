@@ -123,6 +123,22 @@ function clear(el) {
  */
 export function pictureUnder(hit, x, y) {
   if (!hit || !clear(hit)) return hit;
+  // Slideshows often receive clicks on a wrapper while their canvases
+  // deliberately let the pointer through. Inspect direct siblings only.
+  // If another layer covers the point, leave it for the layer chooser.
+  if (hit.childElementCount <= 24 && hit.querySelector(':scope > canvas')) {
+    let front, order = -Infinity;
+    for (const child of hit.children) {
+      const r = child.getBoundingClientRect();
+      if (x < r.left || x >= r.right || y < r.top || y >= r.bottom || child.closest(OURS) ||
+          child.checkVisibility?.({opacityProperty:true, visibilityProperty:true}) === false) continue;
+      const style = child.ownerDocument.defaultView.getComputedStyle(child);
+      if (child.localName !== 'canvas' || style.pointerEvents !== 'none') { front = null; break; }
+      const z = Number(style.zIndex) || 0;
+      if (z >= order) { front = child; order = z; }
+    }
+    if (front) return front;
+  }
   const root = hit.getRootNode();
   for (const n of root.elementsFromPoint?.(x, y) || []) {
     if (n === hit || n.closest(OURS) || n.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) === false) continue;

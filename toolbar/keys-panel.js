@@ -81,11 +81,12 @@ export function paintKeys(body, { say, repaint }) {
   const open = [...(now.launcher ? [[launcherName()]] : []), ...(now.alias ? [chord] : [])];
   if (open.length) row('Open or close Review', ...open);
   for (const [action, name] of TOOLS) if (keyFor(action)) row(name, [keyFor(action)]);
+  if (!window.__SAT_GAME__) row('Use the page while held', ['Space']);
   row('Save a note', ['Enter']);
   row('New line', ['Shift', 'Enter']);
   row('Send, from the inbox', [mac() ? '⌘' : 'Ctrl', 'Enter']);
   row('Go back one step', ['Esc']);
-  body.append(make('p', { className: 'hint', textContent: 'Use the page to interact with the project. Turn off quick shortcuts below if the project needs those keys.' }), list);
+  body.append(make('p', { className: 'hint', textContent: 'Use the page, or hold Space, to interact with the project. Turn off quick shortcuts below if the project needs those keys.' }), list);
 
   const set = (...kids) => body.append(make('div', { className: 'key-set' }, ...kids));
   const button = (textContent, focus, onclick) => { const b = make('button', { type: 'button', className: 'ghost', textContent, onclick }); b.dataset.focus = focus; return b; };

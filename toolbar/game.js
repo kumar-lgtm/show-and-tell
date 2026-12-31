@@ -186,3 +186,17 @@ export function installGame({ endpoint, forced }) {
   let looks = 0;
   const timer = setInterval(() => { if (hook()) { clearInterval(timer); start(); } else if (++looks > 20) clearInterval(timer); }, 500);
 }
+
+// A game owns its simulation. Never fast-forward inputs to approximate a stop.
+export async function restoreStop(game) {
+  const api = hook(), run = stopped;
+  if (!run || !hold?.frozen || !game?.restores || !game.state || typeof api?.restore !== 'function') return false;
+  try {
+    await Promise.race([Promise.resolve(api.restore(structuredClone(game.state))), new Promise(resolve => setTimeout(resolve, 2000))]);
+    if (stopped !== run || JSON.stringify(stateNow()) !== JSON.stringify(game.state)) return false;
+    // The old pixels belong to the previous stop. Never sign them as this one.
+    stopped = { id: game.moment, state: game.state, played: game.played, full: null, frames: [] };
+    document.dispatchEvent(new CustomEvent('show-and-tell:moment', { detail: { game: game.moment } }));
+    return true;
+  } catch { return false; }
+}

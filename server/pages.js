@@ -2,7 +2,7 @@
 // in dist/) with the review toolbar added as each page is sent. The files on
 // disk are only read, and nothing outside the folder can be.
 import { closeSync, createReadStream, readFileSync, realpathSync } from 'node:fs';
-import { basename, dirname, extname } from 'node:path';
+import { basename, dirname, extname, relative, sep } from 'node:path';
 import { pipeline } from 'node:stream';
 import { openPlainFile, realPathInside } from './plain-file.js';
 import { withLoader } from './start.js';
@@ -17,9 +17,12 @@ export const isPage = (file) => /\.html?$/i.test(file);
 /** `gate` goes at the very start of <head>: it has to run before the game's own scripts. */
 const first = (html, gate) => { const at = /<head(?:\s[^>]*)?>/i.exec(html); return at ? html.slice(0, at.index + at[0].length) + `<script>${gate}</script>` + html.slice(at.index + at[0].length) : withLoader(html, gate); };
 
-export function createPages({ target, gate }) {
+export function createPages({ target, gate, directory, transform = html => html }) {
   const refused = new Set();
-  const path = realpathSync(target), root = dirname(path), page = '/' + encodeURIComponent(basename(path));
+  const path = realpathSync(target), root = directory ? realpathSync(directory) : dirname(path);
+  const inside = relative(root, path);
+  if (inside.startsWith('..') || inside.split(sep).some(p => p.startsWith('.'))) throw new Error('Choose a page inside the preview folder.');
+  const page = '/' + inside.split(sep).map(encodeURIComponent).join('/');
   function handler(req, res) {
     const say = (status, text) => { res.writeHead(status, { 'Content-Type': 'text/plain' }); res.end(text); };
     let fd; // open until it is closed below, or a stream has taken it over
@@ -34,7 +37,7 @@ export function createPages({ target, gate }) {
       if (!type && !refused.has(url)) { refused.add(url); console.log(`Not sent to the page: ${url} (a kind of file this doesn’t know).`); }
       if (!type) return say(404, 'Not found');
       const opened = openPlainFile(file), { size } = opened.stat; fd = opened.fd;
-      if (isPage(file)) { const html = first(readFileSync(fd, 'utf8'), gate); res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' }); return res.end(html); }
+      if (isPage(file)) { const html = first(transform(readFileSync(fd, 'utf8')), gate); res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' }); return res.end(html); }
       const m = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || ''), start = m ? Number(m[1]) : 0, end = m && m[2] ? Math.min(size - 1, Number(m[2])) : size - 1;
       if (m && start > end) { res.writeHead(416, { 'Content-Range': `bytes */${size}` }); return res.end(); }
       res.writeHead(m ? 206 : 200, { 'Content-Type': type, 'Cache-Control': 'no-store', 'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1, ...(m ? { 'Content-Range': `bytes ${start}-${end}/${size}` } : {}) });

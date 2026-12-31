@@ -18,7 +18,7 @@ const help = !cmd || cmd === '--help' || cmd === '-h' || cmd === 'help';
 if (!commands[cmd]) {
   (help ? console.log : console.error)(`usage: show-and-tell <${Object.keys(commands).join('|')}> …
 
-  setup     automatically review a local Vite project or static page, or connect with --origin
+  setup     plan or start a local review (--check, --entry, --story, --game, --view, --origin)
   studio    select, direct, compare and approve visual revisions on a local Git project
   compare   write an offline page to compare two films or pictures to stdout
   direction project decisions, inbox, budgets and usage

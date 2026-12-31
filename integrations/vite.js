@@ -14,7 +14,7 @@
 // Playwright-driven story tests unless ?show-and-tell=1, and the toolbar defaults
 // to framed with `routeKey: 'id'` (stories share /iframe.html; ?id= names one).
 import { loaderGate, DEFAULT_PORT } from '../server/loader-tag.js';
-import { projectName } from '../server/project-name.js';
+import { reviewName } from '../server/review-identity.js';
 import { loadDevServer } from '../server/load-dev-server.js';
 
 /** Is this Vite config Storybook's preview builder? */
@@ -25,7 +25,7 @@ export function isStorybook(config) {
 
 /**
  * @param {object} [opts]
- * @param {string} [opts.name]        project name; sanitised to [a-z0-9-] (default: package.json name of the Vite root)
+ * @param {string} [opts.name]        project name; sanitised to [a-z0-9-] (default: package.json name of the Vite root, numbered when another copy has it)
  * @param {number} [opts.port]        review server port (default 55930)
  * @param {boolean} [opts.start]      start the review server in-process (default true); false = you run `show-and-tell serve`
  * @param {boolean} [opts.storybook]  Storybook preview (default: detected); see above
@@ -45,7 +45,7 @@ export function showAndTell(opts = {}) {
     // `serve` only, and not under Vitest (it runs a Vite server too).
     apply: (_config, env) => env.command === 'serve' && !env.isPreview && !process.env.VITEST,
     configResolved(config) {
-      name = projectName(opts.name, config.root);
+      name = reviewName(opts.name, config.root);
       storybook = opts.storybook ?? isStorybook(config);
     },
     async configureServer(server) {

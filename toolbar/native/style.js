@@ -39,6 +39,12 @@ export const css = `
 @media (hover: hover) { .sat-tool:hover .sat-tip { opacity: 1; visibility: visible; transition: opacity .12s .35s, visibility 0s .35s; } }
 .sat-btn:focus-visible + .sat-tip { opacity: 1; visibility: visible; }
 
+/* ---- Space held: the page, for now ---- */
+.sat-hold { position: fixed; left: 50%; top: 16px; transform: translateX(-50%); z-index: ${LEVEL.note}; box-sizing: border-box; max-width: calc(100vw - 24px); padding: 7px 12px; border-radius: 10px; pointer-events: none; background: var(--sat-bg); color: var(--sat-text); box-shadow: 0 4px 16px rgba(${INK_RGB},.3), 0 0 0 1px var(--sat-line); font: 500 13px/1.4 ${FONT}; }
+.sat-hold:empty { visibility: hidden; }
+.sat-hold[data-on] { box-shadow: 0 4px 16px rgba(${INK_RGB},.3), 0 0 0 2px ${ACCENT}; }
+.sat-bar[data-low] ~ .sat-hold { top: auto; bottom: 16px; }
+
 /* ---- settings ---- */
 #sat-root .sat-settings { position: absolute; right: 0; bottom: calc(100% + 8px); box-sizing: border-box; width: 264px; max-width: calc(100vw - 24px); max-height: calc(100dvh - 90px); overflow: auto; padding: 12px; pointer-events: auto; border-radius: 16px; background: var(--sat-bg); color: var(--sat-text); box-shadow: 0 8px 28px rgba(${INK_RGB},.3), 0 0 0 1px var(--sat-line); font: 400 13px/1.45 ${FONT}; }
 #sat-root .sat-bar[data-low] .sat-settings { bottom: auto; top: calc(100% + 8px); }
@@ -65,6 +71,7 @@ export const css = `
 .sat-outline[data-kind=box] { border-style: dashed; background: rgba(${ACCENT_RGB},.08); }
 html[data-sk-picture] .sat-outline[data-kind=hover] { background: transparent; border-color: transparent; }
 .sat-name { position: absolute; max-width: min(280px, calc(100vw - 16px)); padding: 3px 7px; border-radius: 6px; background: ${INK}; color: ${CHALK}; font: 500 12px/1.4 ${FONT}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sat-name[data-hint]::after { content: attr(data-hint); margin-left: 8px; opacity: .72; font-weight: 400; }
 :where(html[data-sat-picking] body) * { cursor: crosshair; }
 
 /* ---- markers ---- */

@@ -72,14 +72,16 @@ Skip this if you will only follow `AGENTS.md`; it covers the same round.
 
 ## 4. Put the toolbar on the project
 
-Pick a stable name for the project, lowercase letters, digits and dashes, for
-example `acme-site`. Use the same name every time.
+Use the project name printed by setup for feedback commands. Separate copies
+with the same package name get distinct names automatically. Linked Git
+worktrees of one checkout share a name. Use `--name acme-site` to opt into
+an existing inbox, including one created before automatic naming.
 
 **Static HTML or a trusted Vite project with dependencies installed**
 
 ```bash
-st setup /path/to/project --name acme-site --check
-st setup /path/to/project --name acme-site
+st setup /path/to/project --check
+st setup /path/to/project
 ```
 
 The first command reads the entry point and package metadata. The second
@@ -90,6 +92,25 @@ Check the pin on reload before adding any custom geometry hook. See
 [automatic picking](annotation-engine.md#automatic-picking-inside-merged-meshes)
 for the supported cases. Stop setup with Ctrl+C. These previews inject the
 loader at serve time and need no cleanup in the project files.
+
+**Choosing a preview**
+
+- Use `--entry dist/play.html` for a specific export, or `--story button--primary`
+  to open a Storybook story. A built Storybook uses its iframe and a separate
+  session for each story. A HyperFrames project with `review.html` opens its
+  rendered preview by default. Use a preview with the HyperFrames runtime
+  loaded to review the editable timeline.
+- Start a Ghost or Storybook server first if you need a running application.
+  Use `--origin http://localhost:2368` to choose it explicitly. This flow uses
+  the temporary loader from `start`. Stop with Ctrl+C to remove the loader.
+- `--game` enables game controls and `--no-game` overrides automatic detection.
+  Setup remembers entry, story and game choices locally. `--fresh` ignores
+  those choices. `--check` reports the plan without starting or saving it.
+- For a static or Vite preview, `--view ./review-view.js` runs a trusted script
+  in the page. See the [view hook](interactive-review.md#reopening-the-right-view).
+  For a trusted static export that blocks the toolbar, `--preview-policy` can
+  allow the local review origin in the preview's HTML policy. Neither option
+  is remembered. The project's files stay unchanged.
 
 **Any project with a dev server** (plain HTML, Vite, Next.js, Astro, SvelteKit,
 CRA, Ghost, Storybook):

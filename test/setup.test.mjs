@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { readFileSync, realpathSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import * as THREE from 'three';
 import { tree, cli, cleanup, CLI, STORE, uniqueName } from './_seed.mjs';
 import { planSetup } from '../server/setup.js';
@@ -35,11 +35,12 @@ test('setup plans without loading user config, recognizes frameworks and avoids 
   assert.equal(cli(['setup', dir, '--check', '--name', 'not ok']).code, 2);
 });
 
-test('setup injects only into served HTML, before project modules, including subframes', { timeout: 20000 }, async (t) => {
+test('setup from a relative path injects only into served HTML, before project modules, including subframes', { timeout: 20000 }, async (t) => {
   const html =
     '<!doctype html><head><script type="module" src="./demo.js"></script></head><iframe src="sub/child.html"></iframe>';
   const dir = project({ 'index.html': html, 'sub/child.html': '<head></head><canvas></canvas>', 'demo.js': '// demo' });
-  const child = spawn(process.execPath, [CLI, 'setup', dir, '--name', uniqueName('setup')], {
+  const child = spawn(process.execPath, [CLI, 'setup', basename(dir), '--name', uniqueName('setup')], {
+    cwd: dirname(dir),
     env: { ...process.env, SHOW_AND_TELL_STORE: STORE },
   });
   t.after(() => {

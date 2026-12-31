@@ -162,5 +162,7 @@ const inPopup = (e) => e.composedPath().some((n) => n instanceof Element && n.ma
 /** Once the comment popup has animated out, focus the current mode. */
 function returnFromPopup() {
   if (window.__SAT_NATIVE__?.usingPage) { setTimeout(returnToPage, 0); return; }
-  holdFocus(() => firstControl(), { ms: 1500, when: () => !document.querySelector("[data-annotation-popup]") });
+  // The focus repair spans several paints. A Space hold can start in
+  // that interval and must keep keyboard focus on the page.
+  holdFocus(() => firstControl(), { ms: 1500, when: () => !window.__SAT_NATIVE__?.usingPage && !document.querySelector("[data-annotation-popup]") });
 }

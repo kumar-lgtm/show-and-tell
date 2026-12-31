@@ -37,8 +37,8 @@ export function createOutline(root) {
     for (const k of Object.keys(e)) n.style[k] = e[k] + 'px';
     return n;
   }
-  function named(text, r) {
-    const n = h('div', { class: 'sat-name' }, text);
+  function named(text, r, hint) {
+    const n = h('div', { class: 'sat-name', 'data-hint': hint || null }, text);
     layer.append(n);
     const e = edges(r), w = n.offsetWidth, height = n.offsetHeight;
     n.style.left = Math.max(8, Math.min(e.left, innerWidth - w - 8)) + 'px';
@@ -46,17 +46,17 @@ export function createOutline(root) {
     return n;
   }
   /** `rects()` is asked again whenever the page moves under the outline. */
-  function show(name, kind, rects, label = '') {
+  function show(name, kind, rects, label = '', hint = '') {
     drop(name);
     const list = rects().filter((r) => edges(r).width > 0 || edges(r).height > 0);
-    if (!list.length) { if (name !== 'hover') groups.set(name, { nodes: [], again: () => show(name, kind, rects, label) }); return; }
+    if (!list.length) { if (name !== 'hover') groups.set(name, { nodes: [], again: () => show(name, kind, rects, label, hint) }); return; }
     const nodes = list.map((r) => box(kind, r));
     layer.append(...nodes);
-    if (label) nodes.push(named(label, list[0]));
-    groups.set(name, { nodes, again: () => show(name, kind, rects, label) });
+    if (label) nodes.push(named(label, list[0], hint));
+    groups.set(name, { nodes, again: () => show(name, kind, rects, label, hint) });
   }
-  const element = (name, kind, el, label) => show(name, kind, () => (onPage(el) ? [pageRect(el)] : []), label);
-  function object(name, canvas, t, label = '') {
+  const element = (name, kind, el, label, hint) => show(name, kind, () => (onPage(el) ? [pageRect(el)] : []), label, hint);
+  function object(name, canvas, t, label = '', hint = '') {
     drop(name);
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     const polygon = document.createElementNS(svg.namespaceURI, 'polygon');
@@ -76,7 +76,7 @@ export function createOutline(root) {
         polygon.setAttribute('points', points);
         if (label) {
           tag?.remove();
-          tag = points && named(label, r);
+          tag = points && named(label, r, hint);
           group.nodes = tag ? [svg, tag] : [svg];
         }
       }

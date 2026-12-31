@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Component review</title>
+<style>body{background:#f5f2ff;color:#201934;font:18px system-ui;margin:8vw}button{font:inherit;padding:8px 18px}</style></head>
+<body>
+<button type="button" role="tab" aria-selected="true" aria-controls="one">Start</button>
+<button type="button" role="tab" aria-selected="false" aria-controls="two">Finish</button>
+<section role="tabpanel" id="one"><h1>First step</h1></section>
+<section role="tabpanel" id="two" hidden><h1>Last step</h1></section>
+<script>
+const tabs = document.querySelectorAll('[role=tab]');
+for (const tab of tabs) tab.onclick = () => {
+  for (const other of tabs) {
+    other.setAttribute('aria-selected',String(tab === other));
+    document.getElementById(other.getAttribute('aria-controls')).hidden = tab !== other;
+  }
+};
+</script>
+</body></html>

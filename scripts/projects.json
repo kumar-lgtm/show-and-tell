@@ -1,4 +1,8 @@
 [
   {"name":"pricing copy","root":"../example","entry":"fieldnote.html","target":"h1","from":"Pricing that scales with your team","to":"Pricing for every team"},
-  {"name":"phone plan","root":"../example","entry":"fieldnote.html","screen":"phone","target":"#plan-team","from":"Team","to":"Studio"}
+  {"name":"phone plan","root":"../example","entry":"fieldnote.html","screen":"phone","target":"#plan-team","from":"Team","to":"Studio"},
+  {"name":"page turn","root":"../example/review","target":"#heading","from":"Evening","steps":[{"click":"#next"}]},
+  {"name":"mobile illustration","root":"../example/review","screen":"phone","target":"canvas","steps":[{"click":"#next"}]},
+  {"name":"component state","root":"../example/review","entry":"story.html","target":"#two h1","from":"Last step","steps":[{"click":"[aria-controls=two]"}]},
+  {"name":"embedded presentation","root":"../example/review","entry":"frame.html","target":"iframe"}
 ]

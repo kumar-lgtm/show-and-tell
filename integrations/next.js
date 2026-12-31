@@ -26,11 +26,11 @@ export function withShowAndTell(nextConfig = {}, opts = {}) {
     const resolved = typeof nextConfig === 'function' ? await nextConfig(phase, ctx) : nextConfig;
     if (phase === PHASE_DEVELOPMENT_SERVER && opts.start !== false) {
       // Loaded only in dev, so build/start never pull in node:sqlite and friends.
-      const { projectName } = await import('../server/project-name.js');
+      const { reviewName } = await import('../server/review-identity.js');
       const { loadDevServer } = await import('../server/load-dev-server.js');
       const { acquireReviewServer, toolbarConfig } = await loadDevServer();
       await acquireReviewServer({
-        name: projectName(opts.name, process.cwd()),
+        name: reviewName(opts.name, process.cwd()),
         port: Number(opts.port ?? DEFAULT_PORT),
         config: toolbarConfig(opts),
         origins: opts.origin ? [new URL(opts.origin).origin] : [],

@@ -40,8 +40,12 @@ process.on('SIGTERM',()=>process.exit(0));process.stdin.resume();setInterval(()=
   const listener=launch();const log=collect(listener);let closed=false;listener.once('close',()=>closed=true);
   let pid;
   try{
-    await until(()=>existsSync(join(STORE,'descendant.pid')));
-    pid=Number(readFileSync(workerLock,'utf8'));
+    // The child can report readiness before the listener writes its PID.
+    // Wait for both signals so cleanup always knows which group it owns.
+    await until(()=>{
+      if (existsSync(workerLock)) pid=Number(readFileSync(workerLock,'utf8'));
+      return Number.isInteger(pid) && pid > 1 && existsSync(join(STORE,'descendant.pid'));
+    });
     await delay(200);listener.kill('SIGTERM');
     await delay(200);assert.equal(existsSync(lock),true,'lock retained while descendant is alive');
     const duplicate=launch();const duplicateLog=collect(duplicate);await new Promise(r=>duplicate.once('close',r));

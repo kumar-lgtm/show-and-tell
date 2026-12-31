@@ -24,6 +24,10 @@
  * buttons, panels and notes keep the keys pressed in them. Escape, the
  * launcher and enabled quick tools still work.
  *
+ * Holding Space does the same until it is let go, then the mode from before is
+ * back. Not where Space already means something: in text, on a focused control,
+ * in a note or a menu, with a modifier, or in a game.
+ *
  * What a page can do (all optional):
  *
  *   document.addEventListener('show-and-tell:keys', (e) => e.detail.owner)  // 'review' | 'project'
@@ -107,8 +111,9 @@ const CHROME = '[data-feedback-toolbar],[data-sat-root],[data-annotation-popup],
 const shell = () => document.querySelector(SHELL);
 const expanded = (s = shell()) => !!s && /expanded/.test(s.className);
 const inChrome = (e) => e.composedPath().some((n) => n instanceof Element && n.matches(CHROME));
-const inPageText = (e) => !!window.__SAT_EDIT__?.active && e.composedPath().some((n) => n?.nodeType === 1 && n.matches('[data-sk-edit]'));
+const inPageText = (e) => !!window.__SAT_EDIT__?.active && !holding() && e.composedPath().some((n) => n?.nodeType === 1 && n.matches('[data-sk-edit]'));
 const recording = () => !!window.__SAT_VOICE_RECORDING__ && window.__SAT_VOICE_KIND__ === 'session';
+const holding = () => !!window.__SAT_NATIVE__?.holding;
 const usingPage = () => !!window.__SAT_NATIVE__?.usingPage && expanded();
 const checking = () => !!window.__SAT_CHECK__?.showing?.();
 /** A dialog of ours on screen with the toolbar closed: the agent's question, Check. */
@@ -149,6 +154,31 @@ function pagesOwn(e) {
   return !list.length || list.includes(e.key === ' ' ? 'space' : String(e.key).toLowerCase());
 }
 
+const CONTROL = 'a[href],area[href],button,input,select,textarea,summary,audio[controls],video[controls],[tabindex]:not([tabindex^="-"]),[role=button],[role=link],[role=checkbox],[role=switch],[role=radio],[role=slider],[role=tab],[role=option],[role=treeitem],[role=gridcell],[role^=menuitem]';
+/**
+ * Does Space belong to what has focus? Not when a pointer put focus there (a
+ * mode button just clicked, a button used during the last hold), nor on Comment
+ * while commenting, where pressing it again does nothing and a new note leaves focus.
+ */
+function onControl(e) {
+  const t = e.composedPath()[0];
+  if (t?.nodeType !== 1) return false;
+  const bar = !!t.closest(SHELL);
+  if (inChrome(e) && !bar) return true;
+  if (t === tapped || bar && t.matches('[data-mode=comment][aria-pressed=true]')) return false;
+  return t.matches(CONTROL);
+}
+const isSpace = (e) => e.code === 'Space' || e.key === ' ';
+/** Would this press start using the page for as long as it is held? */
+const holds = (e) => isSpace(e) && !e.repeat && !e.shiftKey && !onControl(e) && !!window.__SAT_NATIVE__?.canHold?.();
+/** Review's own keys end a hold first, then do what they always do. So does Cmd: a Mac never reports a key let go of under it. */
+function takesBack(e) {
+  if (e.isComposing || e.repeat || e.defaultPrevented) return false;
+  if (e.key === 'Escape' || e.key === 'Meta' || chord(e) || launches(e)) return true;
+  if (e.metaKey || e.ctrlKey || e.altKey || typing(e) || pagesOwn(e) || !quickKeys()) return false;
+  return !!commands.canStart?.(actionFor(e, settings.map));
+}
+
 /** What a key is, with nothing done about it. */
 function decide(e) {
   const id = idOf(e), before = held.get(id);
@@ -170,6 +200,8 @@ function decide(e) {
     return { kind: 'claim', run: () => window.__SAT_EDIT__.cancelPlacement(null) };
   if (e.key === 'Escape') return review || usingPage() || ours || recording() && !text || dialogUp() ? HIDE : PASS;
   if (onButton && bare && (e.key === 'Enter' || e.key === ' ')) return HIDE;
+  // Space again while a press on the page keeps the last hold going.
+  if (holding() && lease && isSpace(e) && bare && !text) return { kind: 'claim', run: () => { lease.up = false; } };
   if (pagesOwn(e)) return PASS;
   if (ours && text) return HIDE;
   if (s && !review && !ours && !text && bare && !handled && !e.repeat && quickKeys() && !recording()) {
@@ -179,6 +211,7 @@ function decide(e) {
       if (expanded(s)) commands[action]();
     } };
   }
+  if (review && !text && bare && !handled && holds(e)) return { kind: 'claim', run: startHold };
   if ((review || ours && usingPage()) && !text) {
     const action = bare && !handled && !e.repeat && expanded(s) && !recordingPaused() ? actionFor(e, settings.map) : '';
     if (action && commands[action]) return { kind: 'claim', run: () => commands[action](), action };
@@ -209,10 +242,12 @@ function onlyTheBrowser(e) {
 }
 
 function onKey(e, framed = false) {
+  if (lease && e.type === 'keydown' && takesBack(e)) endHold();
   const v = decide(e), id = idOf(e);
   if (e.type === 'keyup') held.delete(id);
   // Not a repeat: one of a key the project is holding is hidden in a note, but its release is still the project's.
   else if (e.type === 'keydown' && !e.repeat) { if (v === PASS) held.delete(id); else held.set(id, { claim: CLAIM, stop: STOP, hide: HIDE }[v.kind]); }
+  if (lease && e.type === 'keyup' && id === lease.id) { lease.up = true; if (!pointing) endHold(); }
   if (v.kind === 'pass') { theirs.add(e); return; }
   // A key released after focus returned to the page is still ours. Inline
   // edits live under the project's own DOM listeners. Keep native editing
@@ -325,12 +360,51 @@ export function returnToPage() {
   entry = { ...entry, used: true };
 }
 
+// ---- Space held --------------------------------------------------------------
+let lease = null;    // the hold: its key, whether it is up, and the control focus came from
+let pointing = false; // a press on the page is under way
+let tapped = null;    // what a pointer last gave focus to
+let handing = false;  // a hold is starting or ending: the page's event says so
+const focusNow = () => { let a = deepFocus(); while (isFrame(a) && inside(a)) { a = inside(a).document.activeElement; while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement; } return a; };
+function hand(on) { handing = true; try { window.__SAT_NATIVE__.hold(on); changed(); } finally { handing = false; } }
+function startHold(e) {
+  const from = deepFocus(), ringed = from !== tapped && !!from?.closest?.(SHELL);
+  lease = { id: idOf(e), up: false, from: ringed ? from : null, at: null };
+  hand(true);
+  if (!holding()) { lease = null; return; }
+  // From a button on the bar, the page's arrows would go nowhere.
+  if (!ofPage(from)) { returnToPage(); lease.at = tapped = focusNow(); }
+}
+/** Back to the mode from before. */
+function endHold() {
+  const was = lease; if (!was) return;
+  lease = null; hand(false);
+  if (was.from?.isConnected && focusNow() === was.at) was.from.focus({ preventScroll: true });
+}
+/** Another window, or a frame we can't hear, has the keyboard: the release would be missed. */
+function lostFocus() {
+  if (!lease) return;
+  const a = deepFocus();
+  if (!document.hasFocus() || isFrame(a) && !inside(a)) { held.clear(); endHold(); }
+}
+/** A press begun on the page is finished there, even when Space is let go first. In the page and in each frame. */
+function watchPress(view) {
+  const down = (e) => { if (inChrome(e)) endHold(); pointing = true; };
+  const up = () => { pointing = false; if (lease?.up) setTimeout(() => { if (lease?.up && !pointing) endHold(); }, 0); }; // after its click
+  const focus = (e) => { tapped = pointing ? e.composedPath()[0] : null; };
+  const blur = () => setTimeout(lostFocus, 0);
+  const gone = () => { pointing = false; endHold(); };
+  const on = [['pointerdown', down], ['pointerup', up], ['pointercancel', up], ['focusin', focus], ['blur', (e) => { if (e.target === view) blur(); }], ['pagehide', gone]];
+  for (const [t, fn] of on) view.addEventListener(t, fn, true);
+  return () => { for (const [t, fn] of on) view.removeEventListener(t, fn, true); };
+}
+
 /** Tell the page, and the reviewer, when the keyboard changes hands. */
 export function changed() {
   const now = owner(); if (now === was) return;
   was = now;
   try { window.__SHOW_AND_TELL__?.keyboard?.[now === 'review' ? 'pause' : 'resume']?.(); } catch (e) { console.error(e); }
-  document.dispatchEvent(new CustomEvent('show-and-tell:keys', { detail: { owner: now, by: entry?.by } }));
+  document.dispatchEvent(new CustomEvent('show-and-tell:keys', { detail: { owner: now, by: handing ? 'hold' : entry?.by } }));
 }
 
 // ---- settings ----------------------------------------------------------------
@@ -372,13 +446,16 @@ export function startKeyboard(from) {
   try { usedBefore = !stored && USED_BEFORE.some((k) => localStorage.getItem(k) !== null); } catch { /* no storage */ }
   guard.on = onKey;
   // Keys let go of while another window has them are never heard. Nor, on a Mac, is a letter let go of under Cmd.
-  addEventListener('blur', () => held.clear());
-  document.addEventListener('visibilitychange', () => { if (document.hidden) held.clear(); });
+  // Focus moving into a frame of the page is a blur too: a held Space is still held.
+  addEventListener('blur', () => { const id = lease?.id; held.clear(); if (id) held.set(id, CLAIM); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { held.clear(); pointing = false; endHold(); } });
+  watchPress(window);
   addEventListener('pointerdown', (e) => { const s = shell(); if (s && !expanded(s) && e.composedPath().includes(s)) arrive('pointer'); }, true);
   window.__SAT_THEIR_KEY__ = isTheirs; // the component's own Escape (build.mjs)
   document.addEventListener('show-and-tell:voice-capture', () => setTimeout(changed, 0));
   document.addEventListener('show-and-tell:slot', () => {
     changed();
+    if (lease && !holding()) lease = null; // the bar closed, or something of ours opened
     const now = usingPage();
     // From the keyboard, focus stays on the control that was used.
     if (now && !using && pressed) setTimeout(returnToPage, 0);
@@ -390,5 +467,6 @@ export function startKeyboard(from) {
   addEventListener('focusin', () => { noteFocus(); if (usingPage()) setTimeout(changed, 0); }, true); // a note opened or closed
   addEventListener('blur', () => setTimeout(noteFocus, 0));
   watchFrames(listenFrame);
+  watchFrames((doc) => doc.defaultView && watchPress(doc.defaultView));
   window.__SHOW_AND_TELL__ = { ...(window.__SHOW_AND_TELL__ || {}), keys: { get owner() { return owner(); }, get early() { return guard.early; }, owns: (e) => decide(e).kind !== 'pass' } };
 }

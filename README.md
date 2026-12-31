@@ -1,6 +1,6 @@
 # Show and tell
 
-**[Get Show and tell v0.5.0](https://github.com/kumar-lgtm/show-and-tell/releases/latest)** · [Installation](#install-show-and-tell) · [Annotation engine](docs/annotation-engine.md)
+**[Get the latest release](https://github.com/kumar-lgtm/show-and-tell/releases/latest)** · [Installation](#install-show-and-tell) · [Annotation engine](docs/annotation-engine.md)
 
 Review rounds on your local dev server, with your coding agent. A reviewer points
 at the page and says, types or edits what should change. The agent gets notes
@@ -15,11 +15,12 @@ https://github.com/user-attachments/assets/0d701b98-2316-4212-ab39-d03d41027506
 
 [Watch on the web](https://www.braveenkumar.com/?project=show-and-tell#sandbox) · The demo uses the CLI and a local script to apply the changes between shots.
 
-**New in 0.5.0** · [Start a review with one command](#install-show-and-tell)
-on a static site or Vite project. Pick individual moving parts inside
-[supported Three.js meshes](docs/annotation-engine.md#automatic-picking-inside-merged-meshes)
-without adding a custom geometry hook. Press **C** to comment or **E** to
-edit text directly, even with the toolbar closed.
+**New in 0.6.0** · [Start a review](docs/agent-setup.md#4-put-the-toolbar-on-the-project)
+and keep separate copies of the same project in their own inboxes.
+Press **C** to comment or **E** to edit. Hold **Space** to use the page,
+then release to keep reviewing. Hover and press **Tab** to change targets.
+[Jump back to a note](docs/interactive-review.md) to check the saved view,
+object or moment. If the target has changed, you can move your unsent comment.
 
 Point, talk, type or edit text in place. Voice is local and free: speak a
 review while you click or box parts of the page, then edit a transcript whose
@@ -51,7 +52,9 @@ node bin/show-and-tell.mjs setup /path/to/project
 Open the printed URL. For a static site or a trusted Vite project with
 dependencies installed, this starts a local preview and adds the toolbar
 in memory. Stop it with Ctrl+C. Use `--check` to see the plan without
-loading project code. If you already run your own dev server, pass
+loading project code. For a site with several exports, pass
+`--entry dist/example.html`. For a built Storybook, use `--story button--primary`.
+If you already run your own dev server, pass
 `--origin http://localhost:5173` to use the temporary loader flow.
 
 Three.js scenes are detected at runtime. You can pick individual parts
@@ -361,7 +364,9 @@ It works out three things you can also pass yourself:
 - **The dev server**: whichever answers on a usual port (5173, 3000, 4321, 8080,
   6006 and so on). When several do, or yours is elsewhere, say which:
   `--origin http://localhost:5180`.
-- **The project name**: `package.json`'s name, else the folder's. `--name my-app`.
+- **The project name** starts with the package or folder name. Separate copies
+  can get a suffix. Linked Git worktrees share one inbox. Use `--name my-app`
+  to reopen a specific inbox, including notes from an earlier version.
 - **The review port**: 55930, or the next free one when another project's review
   server has it. `--port 55940`.
 
@@ -371,7 +376,7 @@ the two apart (a review server that outlives the terminal, an entry file
 
 ```bash
 show-and-tell serve --origin http://localhost:5173 --name my-app   # the review server
-show-and-tell install path/to/my-app                               # the one dev-only line
+show-and-tell install path/to/my-app --name my-app                 # the one dev-only line
 ```
 
 `install` finds your entry file: `app/layout.*` or `pages/_document.*` (Next.js),
@@ -383,8 +388,8 @@ is no app entry). The output says which file it used and why. For anything
 else, pass the file that renders `<head>`.
 
 The installed line loads `/loader.js?name=<project>`, where the name is `--name`
-or your `package.json` name, sanitised. Pass the same name to `serve --name`:
-the review server refuses a page that names a different project, so one
+or the name assigned to this checkout. Pass the same name to `serve --name`.
+The review server refuses a page that names a different project, so one
 project's page can't file notes under another's when they share a port.
 Use `--port` on both if you don't use the default.
 
@@ -473,7 +478,7 @@ Options, all optional, the same for every plugin:
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `name` | your `package.json` name | Project name for the store and `feedback`, sanitised to `[a-z0-9-]` (`@acme/web` → `acme-web`, `My App` → `my-app`). The loader sends it as `?name=`. On Next.js, pass the same `name` to `<ShowAndTell />`. |
+| `name` | assigned to this checkout | Project name for the store and `feedback`, sanitised to `[a-z0-9-]` (`@acme/web` → `acme-web`, `My App` → `my-app`). The loader sends it as `?name=`. On Next.js, pass the same `name` to `<ShowAndTell />`. |
 | `port` | `55930` | Review server port. On Next.js, pass the same `port` to `<ShowAndTell />`. |
 | `start` | `true` | `false` adds the loader only, for when you run `show-and-tell serve` yourself. |
 | `framed`, `routeKey`, `routeHash`, `critique`, `layoutIntent` | off | As `serve --framed`, `--route-key`, `--route-hash`, `--critique`, `--layout-intent`. |

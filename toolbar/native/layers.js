@@ -4,11 +4,13 @@
  *
  * A press lands on the front layer, and that is often an empty one stretched
  * over the picture the reviewer means. Read once, when the reviewer asks to change
- * targets. Hovering and ordinary comments need only the element and its parents.
+ * targets, in the note or while pointing (Tab, Alt and the wheel). Hovering and ordinary comments need only the element and its parents.
  */
 import { pageRect } from '../selector.js';
 import { CHROME } from './hooks.js';
 import { ladder, outside, startOn } from './target.js';
+import { hasParts, partsAt } from '../surface.js';
+import { addPicturePoint } from '../point.js';
 
 const MOST = 12, SWEEP = 6000;
 const DRAWN = 'canvas,video,img,svg,iframe,object,embed,audio,input,textarea,select,button,hr,progress,meter';
@@ -88,4 +90,27 @@ export function layersAt(steps, place) {
   // Too many to choose from: the wide ones at the back go first, never the pressed one or the page.
   while (list.length > MOST) list.splice(list.findLastIndex((n, i) => i < list.length - 1 && n !== steps[0]), 1);
   return list;
+}
+
+/** The layers with the parts of each picture in front of it. `partsIn(el)` reads a picture other than the pressed one. */
+export function withParts(layers, objects, partsIn) {
+  return layers.flatMap((el) => (el === objects[0]?.canvas ? [...objects, el] : [...partsIn(el), el]));
+}
+/**
+ * The same list for a place that is only pointed at. The note opened from it
+ * gets these very entries, so what was outlined is what it is about.
+ * @returns {{list, at, objects, behind}}  `at` is what a plain click would choose
+ */
+export function hoverLayers(el, spot, place) {
+  const steps = ladder(el), start = startOn(steps), behind = new Map();
+  if (!steps.length) return null;
+  const objects = partsAt(el, spot.points.get(el));
+  const list = withParts(layersAt(steps.slice(start), place), objects, (n) => {
+    if (!hasParts(n)) return [];
+    addPicturePoint(spot, n, place);
+    const inside = partsAt(n, spot.points.get(n));
+    if (inside.length) behind.set(n, inside);
+    return inside;
+  });
+  return { list, at: Math.max(0, list.indexOf(objects[0] || steps[start])), objects, behind };
 }

@@ -9,7 +9,7 @@
 // starts in-process on `port` and stops with the dev server.
 import { fileURLToPath } from 'node:url';
 import { loaderGate, DEFAULT_PORT } from '../server/loader-tag.js';
-import { projectName } from '../server/project-name.js';
+import { reviewName } from '../server/review-identity.js';
 import { loadDevServer } from '../server/load-dev-server.js';
 
 /** Same options as the Vite plugin: name, port, start, framed, routeKey, routeHash, critique, layoutIntent. */
@@ -23,7 +23,7 @@ export function showAndTell(opts = {}) {
       'astro:config:setup': ({ command, config, injectScript }) => {
         dev = command === 'dev';
         if (!dev) return;
-        name = projectName(opts.name, fileURLToPath(config.root));
+        name = reviewName(opts.name, fileURLToPath(config.root));
         injectScript('head-inline', loaderGate({ port, name, hint: opts.start === false ? undefined : `nothing on port ${port}; restart the dev server` }));
       },
       'astro:server:setup': async ({ server, logger }) => {

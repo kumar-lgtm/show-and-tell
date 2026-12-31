@@ -230,6 +230,14 @@ export async function seekMoment(time, { wait = READY_MS, seekMs = SEEK_MS, play
     const how = await soon(seeking, seekMs);
     if (how !== 'done') return { ok: false, requested, landed: tl.time(), why: how === 'late' ? 'did not finish seeking' : 'could not seek' };
     unsettled = await soon(Promise.resolve().then(() => tl.settled()), seekMs) !== 'done';
+    // WebKit can report seeked, then show the old decoded frame for a
+    // few paints. Wait for independent confirmation while the clip stays
+    // paused at this instant. Never seek again over a user action.
+    if (media && recorded.presented != null && !unsettled) {
+      const until = performance.now() + Math.min(seekMs, 1400);
+      while (tl.el?.paused && !tl.el.seeking && Math.abs(tl.time() - requested) < 0.002 &&
+             tl.presented?.() !== recorded.presented && performance.now() < until) await sleep(45);
+    }
   }
   const now = media ? tl : timeline(), landed = now?.time();
   const verdict = judgeArrival({ asked: requested, landed, presented: now?.presented?.(), fps: now?.fps() ?? recorded?.fps, slack: now?.slack, clips: now?.clips, recorded });

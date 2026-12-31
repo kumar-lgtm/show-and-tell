@@ -280,6 +280,7 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
   const seen = new Set();      // drafts that have been on their element since this page loaded
   const homes = new Map();     // draft id -> WeakRef of the element it was last on
   let active = false;
+  let lent = false; // still on, but the page has its clicks and text while Space is held (keyboard.js)
   let ui = null;
   const attached = new WeakSet();
   let controlsAttached = false;
@@ -379,7 +380,7 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
   function tag(id, node) {
     node.setAttribute("data-sk-edit", id);
     nodes.set(id, node); setOriginal(id, node);
-    if (active) { node.setAttribute("contenteditable", "true"); node.spellcheck = false; }
+    if (active && !lent) { node.setAttribute("contenteditable", "true"); node.spellcheck = false; }
     listen(node);
   }
 
@@ -916,7 +917,23 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
     }
   }
 
+  function paintEditable() {
+    const on = active && !lent;
+    for (const doc of documents) doc.body.classList.toggle("sk-editing", on);
+    for (const node of nodes.values()) {
+      if (on) node.setAttribute("contenteditable", "true"); else node.removeAttribute("contenteditable");
+      node.spellcheck = false;
+    }
+  }
+  /** Give the page back for a moment, drafts and panel untouched, or take it again. */
+  function lend(on) {
+    if (lent === (on = !!on && active)) return;
+    lent = on;
+    paintEditable();
+  }
+
   function toggle(on) {
+    lent = false;
     if (!on) stopPicking?.(null);
     active = on === undefined ? !active : on;
     // The reviewer switched it on, so the page is interactive: hydrated.
@@ -925,11 +942,7 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
     // after a first comment. Asking here put the cursor in the name field the
     // moment the mode opened, so the next N, V or D was typed into it.
     if (active) { scan(); attach(); }
-    for (const doc of documents) doc.body.classList.toggle("sk-editing", active);
-    for (const node of nodes.values()) {
-      if (active) node.setAttribute("contenteditable", "true"); else node.removeAttribute("contenteditable");
-      node.spellcheck = false;
-    }
+    paintEditable();
     if (!ui && !integrated) ui = buildUi();
     if (!ui) { refresh(); return; }
     // The launcher never hides — it is the only way back in.
@@ -960,7 +973,7 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
     // Leave native selection, focus, scrolling and touch editing intact, but
     // don't deliver the editing gesture to the stage behind the text.
     const block = (e) => {
-      if (!active || !e.isTrusted || e.button > 0) return;
+      if (!active || lent || !e.isTrusted || e.button > 0) return;
       const t = e.composedPath()[0];
       if (!t?.closest || e.composedPath().some(n => n?.matches?.(SKIP_ZONE + ",[data-feedback-toolbar],[data-review-interactive]"))) return;
       const line = t.closest("[data-sk-edit]");
@@ -1000,7 +1013,7 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
     // A host may have its own inline editor. Bubbling focusout can make it
     // commit a review draft into the live deck and re-render unrelated rows.
     for (const type of ["beforeinput", "input", "focusout", "paste"]) {
-      node.addEventListener(type, e => { if (active && tagged(node)) e.stopPropagation(); });
+      node.addEventListener(type, e => { if (active && !lent && tagged(node)) e.stopPropagation(); });
     }
     node.addEventListener("beforeinput", () => { if (active) begin(node); });
     node.addEventListener("input", () => { if (!active) return; typed = true; save(node); });
@@ -1244,6 +1257,6 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
     }
     return dropped;
   }
-  return { toggle, commit, pendingEdits, clearCommitted, reject, withdrawDraft, revise, draftText, setSession, reconcile, candidates, place, reselect, handleKey,
+  return { toggle, lend, commit, pendingEdits, clearCommitted, reject, withdrawDraft, revise, draftText, setSession, reconcile, candidates, place, reselect, handleKey,
     get cancelPlacement() { return stopPicking; }, get active() { return active; }, rescan: () => { scan(); attach(); } };
 }

@@ -1,0 +1,115 @@
+// A real cold launch through the installed CLI, with a fresh store for every run.
+// The examples contain no project-specific review code beyond the public view hook.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+test('Inbox returns to a saved view and recovers safely when the target has changed', {
+  skip: !process.env.SHOW_AND_TELL_BROWSER_TESTS, timeout: 75000
+}, async t => {
+  const { CLI, STORE, cleanup } = await import('./_seed.mjs');
+  const { chromium } = createRequire(import.meta.url)(process.env.SHOW_AND_TELL_PLAYWRIGHT || 'playwright');
+  const browser = await chromium.launch(process.env.SHOW_AND_TELL_CHROMIUM ? {executablePath:process.env.SHOW_AND_TELL_CHROMIUM} : {});
+  const root = fileURLToPath(new URL('../example/review',import.meta.url));
+  const app = spawn(process.execPath,[CLI,'setup',root],{ env:{...process.env,SHOW_AND_TELL_STORE:STORE} });
+  t.after(async () => {
+    await browser.close();
+    if (app.exitCode === null) { const exit=once(app,'exit'); app.kill(); await exit; }
+    cleanup();
+  });
+  const url = await new Promise((done,fail)=>{
+    let out='';
+    app.stdout.on('data', chunk => {
+      out += chunk;
+      const match = out.match(/Review at\s+(http:\/\/\S+)\n/);
+      if (match) done(match[1]);
+    });
+    app.stderr.on('data', chunk => {out+=chunk;});
+    app.on('exit',()=>fail(new Error(out)));
+  });
+  const errors=[];
+  async function visit(path) {
+    const page = await browser.newPage({viewport:{width:1280,height:800}});
+    page.on('pageerror',e=>errors.push(e.message));
+    page.setDefaultTimeout(7000);
+    await page.goto(new URL(path,url).href);
+    await page.waitForFunction(()=>!!window.__SAT_REVIEW__);
+    return page;
+  }
+  const popup = '[data-annotation-popup]';
+  const bar = '.sat-shell.collapsed';
+  const inbox = '[data-review=inbox]';
+  const annotation = (p,id) => p.locator('article[data-annotation="'+id+'"]');
+  const open = async p => { await p.locator(bar).click(); await p.locator(inbox).click(); };
+  const jump = async (p,id) => {
+    await open(p);
+    await annotation(p,id).getByRole('button',{name:'Jump to location'}).click();
+  };
+  async function add(p,el) {
+    await p.keyboard.press('c');
+    await el.click();
+    await p.locator(popup+' textarea').fill('Keep this comment');
+    const saved = p.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/annotations'));
+    await p.locator(popup).getByText('Add',{exact:true}).click();
+    const res=await saved;
+    assert.equal(res.ok(),true);
+    return res.json();
+  }
+  const highlight = p => p.locator('.sat-outline[data-kind=target]').first().waitFor();
+  await t.test('restore a private page in the host and in an embedded presentation', async ()=>{
+    for (const path of ['index.html','frame.html']) {
+      const p = await visit(path);
+      const doc = path==='index.html' ? p : p.frameLocator('iframe');
+      await doc.locator('#next').click();
+      const a = await add(p,doc.locator('#heading'));
+      await p.reload(); await doc.locator('h1').waitFor();
+      assert.equal(await doc.locator('h1').textContent(),'Morning');
+      await jump(p,a.id); await highlight(p);
+      assert.equal(await doc.locator('h1').textContent(),'Evening');
+      await p.close();
+    }
+  });
+  await t.test('recover a tab, then move a stale note without duplicating it',async()=>{
+    const p=await visit('story.html');
+    await p.getByRole('tab',{name:'Finish'}).click();
+    const a=await add(p,p.locator('#two h1'));
+    await p.reload(); await jump(p,a.id); await highlight(p);
+    assert.equal(await p.locator('#two h1').isVisible(),true);
+    await p.reload();
+    await p.locator('#two h1').evaluate(el=>{el.textContent='Different item'});
+    await jump(p,a.id);
+    const row=annotation(p,a.id);
+    await row.getByRole('button',{name:'Reattach'}).click();
+    await p.locator('#two h1').click();
+    const saved=p.waitForResponse(r=>r.request().method()==='PATCH' && r.url().endsWith(a.id));
+    await p.getByRole('button',{name:'Move note'}).click();
+    const response=await saved;
+    assert.ok(response.ok(),await response.text());
+    const updated=await response.json();
+    assert.equal(updated.id,a.id);
+    assert.equal(updated.comment,'Keep this comment');
+    assert.match(updated.element,/Different item/);
+    await p.locator(inbox).click();
+    await row.waitFor();
+    assert.equal(await row.count(),1);
+    await p.close();
+  });
+  await t.test('a reload keeps an unfinished comment, but Cancel removes it',async()=>{
+    const p=await visit('index.html');
+    async function start(){
+      await p.locator(bar).waitFor(); await p.keyboard.press('c'); await p.locator('#caption').click();
+    }
+    const field=p.locator(popup+' textarea');
+    await start();await field.fill('Still drafting');
+    await p.reload();await start();
+    assert.equal(await field.inputValue(),'Still drafting');
+    await p.locator(popup).getByText('Cancel',{exact:true}).click();
+    await p.reload();await start();
+    assert.equal(await field.inputValue(),'');
+    await p.close();
+  });
+  assert.deepEqual(errors,[]);
+});

@@ -100,7 +100,7 @@ export function mediaTimeline(win, media, embedded) {
       look();
     }),
     settled: () => ready,
-    presented: () => frame,
+    presented: () => clips.frameTime(el) ?? frame,
     clips: () => undefined,
     within: () => [],
     stage: () => undefined,

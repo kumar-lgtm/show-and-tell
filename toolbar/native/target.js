@@ -49,6 +49,11 @@ const KIND = { a: 'Link', button: 'Button', img: 'Image', picture: 'Image', svg:
 export function labelOf(el) {
   const tag = tagOf(el), kind = /^h[1-6]$/.test(tag) ? 'Heading' : KIND[tag] || tag;
   const words = tag === 'body' ? '' : wordsOf(el, 36, ' ', true);
+  if (!words && tag === 'div' && el.ownerDocument?.defaultView?.getComputedStyle(el).backgroundImage?.startsWith('url('))
+    return 'Image · ' + hintOf(el);
+  if (!words && tag === 'canvas' && el.id && el.ownerDocument?.defaultView?.getComputedStyle(el).pointerEvents === 'none' &&
+      el.parentElement?.querySelectorAll(':scope > canvas').length > 1)
+    return 'Canvas · ' + hintOf(el);
   return kind + (words ? ` “${words}”` : '');
 }
 

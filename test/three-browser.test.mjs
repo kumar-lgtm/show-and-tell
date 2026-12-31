@@ -109,7 +109,7 @@ test('Three.js in Comment', {skip: !process.env.SHOW_AND_TELL_BROWSER_TESTS, tim
   };
   await p.mouse.move(325,200);
   await p.locator('.sat-object-outline[data-kind=hover] polygon[points]').waitFor({state:'attached'});
-  assert.equal(await p.locator('.sat-name').innerText(),'3D · Drawer');
+  assert.equal(await p.locator('.sat-name').innerText(),'3D object · Drawer');
   await p.mouse.click(325,200);
   assert.equal(await what.innerText(),'3D · Drawer');
   const stopped=await p.evaluate(()=>demo.steps);
@@ -183,7 +183,7 @@ test('Three.js in Comment', {skip: !process.env.SHOW_AND_TELL_BROWSER_TESTS, tim
   await phone.touchscreen.tap(170,120);
   assert.equal(await phone.locator('.sat-what').innerText(),'3D · Drawer');
   await phone.locator('.sat-pick').tap();
-  await phone.getByRole('option',{name:/3D · Desk/}).tap();
+  await phone.getByRole('option',{name:/3D object · Desk/}).tap();
   const group=await saved(phone,'Whole desk');
   assert.equal(group.three.kind,'group');
   assert.deepEqual(group.three.names,['Desk']);

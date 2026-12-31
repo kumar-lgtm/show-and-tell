@@ -352,7 +352,13 @@ test('a page that was there first: what can be silenced is, and it can ask about
   assert.deepEqual(lower(await press(p, 'Backquote')), []); await until(p, true);
   assert.deepEqual(await p.evaluate(() => told), ['pause', 'review']); assert.equal(await p.evaluate(() => window.__SHOW_AND_TELL__.keys.owner), 'review');
   await wait(350);
-  for (const key of ['t', 'c', 'ArrowRight', 'Space']) assert.deepEqual(lower(await press(p, key)), [], key);
+  for (const key of ['t', 'c', 'ArrowRight']) assert.deepEqual(lower(await press(p, key)), [], key);
+  // The host now gets its controls back while Space is down. The actual
+  // Space press and release still must not reach the deck.
+  assert.deepEqual(lower(await heard(p, () => p.keyboard.down('Space'))), []);
+  assert.deepEqual(await p.evaluate(() => told), ['pause','review','resume','project']);
+  assert.deepEqual(lower(await heard(p, () => p.keyboard.up('Space'))), []);
+  assert.deepEqual(await p.evaluate(() => told), ['pause','review','resume','project','pause','review']);
   await note(p); assert.deepEqual(lower(await heard(p, () => p.keyboard.type('to be'))), []); assert.deepEqual(lower(await press(p, 'ArrowLeft')), []);
   assert.equal(await p.locator(FIELD).inputValue(), 'to be'); await p.keyboard.press('Enter'); await p.locator(FIELD).waitFor({ state: 'detached' }); await wait(300);
   assert.equal(await p.evaluate(() => guarded), 0, 'its first listener asked, and left every one of those alone');
@@ -360,7 +366,7 @@ test('a page that was there first: what can be silenced is, and it can ask about
   await p.keyboard.press('v'); await wait(150); assert.equal(await mode(p), 'comment');
   await p.keyboard.press('Shift+Slash'); await p.getByText('was running before the toolbar loaded', { exact: false }).waitFor();
   await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); await until(p, false); await wait(50);
-  assert.deepEqual(await p.evaluate(() => told), ['pause', 'review', 'resume', 'project']);
+  assert.deepEqual(await p.evaluate(() => told), ['pause','review','resume','project','pause','review','resume','project']);
   assert.equal(await p.evaluate(() => { guarded = 0; return window.__SHOW_AND_TELL__.keys.owner; }), 'project'); await p.keyboard.press('t'); assert.equal(await p.evaluate(() => guarded), 1);
   await done(p);
 });

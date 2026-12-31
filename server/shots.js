@@ -28,8 +28,8 @@ const FILE = /^(before|after)-\d{10,16}\.(png|jpg)$/;
 export const shotDir = (name, id) => join(STORE, `${name}.shots`, id);
 
 /** The path and type of a stored shot, or null. Every part is validated: this is served over HTTP. */
-export function shotFile(name, id, file) {
-  if (!/^[a-z0-9-]+$/.test(name || '') || !NOTE_ID.test(id || '') || !FILE.test(file || '')) return null;
+export function shotFile(name, id, file, picture = false) {
+  if (!/^[a-z0-9-]+$/.test(name || '') || !NOTE_ID.test(id || '') || !(picture ? /^(moment|strip)-\d{10,16}\.(png|jpg)$/ : FILE).test(file || '')) return null;
   const path = join(shotDir(name, id), file);
   try {
     // Exactly where storeShot writes, with no link anywhere below the store: a

@@ -13,14 +13,24 @@ These preferences stay in this browser for this project.
 | --- | --- |
 | Closed or using the page | C starts Comment and E starts Edit text. In Classic use N and T. Games keep their tool keys. Backquote and letters stay text in an editor. |
 | Review | C comments, E edits text, T tweaks styles, V opens Talk, I opens the Inbox and ? shows the keys. |
+| Pointing | Pause over a target. Tab or Shift+Tab cycles through overlapping layers. Alt+wheel also works. Click to select the outlined layer. |
+| Moving around | While commenting, editing or tweaking, hold Space to use the page. Release to resume the same tool. Games, open composers and focused controls keep their own keys. |
 | Writing | Letters, arrow keys, Space and undo stay in the field. Enter finishes a note or line. Shift+Enter inserts a line break. |
 | Inbox | With the inbox focused, Cmd/Ctrl+Enter sends the round when Send is available. Inside a reply it submits only that reply. |
 | Player | Focus the player controls to play, step or mark a range. A slider keeps its own arrow keys. |
-| Leaving Review | Esc closes one layer at a time. Reopen an ordinary comment with C or by selecting the same element. An unsaved comment stays in memory until the page reloads. |
+| Leaving Review | Esc closes one layer at a time. Reopen an ordinary comment with C or by selecting the same element. Cancel discards the draft. |
 
 Classic uses N for Comment, T for Edit text, D for Tweak, V for Talk, H for
 markers, P for pause, L for layout and C for copy. Open **Edit text → All text**
 for a full-page copy pass. Clear and Send have named controls.
+
+While you type a local comment, Show and tell keeps a draft in this tab's
+session storage if available. After a reload, select the same target in the
+same view to recover it. Closing the tab can discard unfinished work.
+
+Hover labels describe the selection. **Canvas · Point only** means the project
+has no identifiable object there. Drag to mark an area or use the layer list
+in the comment to select a different target.
 
 ### Integrating a deck or tool
 
@@ -53,6 +63,21 @@ A host can set `keys: { launcher: false, alias: false }` before the toolbar load
 A saved reviewer preference takes precedence.
 
 ## Reopening the right view
+
+In the local Inbox, choose **Jump to location**. Show and tell checks
+the saved scroll position, target and any recorded time. It can reopen
+a matching tab panel or disclosure, and use Reveal or a single non-looping
+Swiper to return to a slide. A CSS animation can be held briefly. For
+a custom camera, book or deck, provide the view hook below. Pass the hook
+as a trusted local script with `setup --view ./review-view.js` for one preview.
+Three.js object picking works independently of this hook.
+
+If Show and tell cannot confirm a frame or find the object, the note stays
+in the Inbox. A game with no restore hook can show a saved reference frame
+when available. For your own unsent local comment, choose **Reattach** and
+click a replacement or draw a region. The comment keeps its ID and discussion.
+A region with no matching element is shown at the saved page coordinates.
+Check the layout after a resize.
 
 Use `--route-hash` with `start`, `serve` or `share` for hash-routed apps.
 For a dev plugin set `routeHash: true`. Combine it with `--route-key id`
