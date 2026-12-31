@@ -23,3 +23,24 @@ test('Settings names the project from the configuration, then from the loader', 
   assert.equal(pageLinks({ __SAT_PROJECT__: 'other' }).project, 'other');
   assert.equal(pageLinks({}).project, '');
 });
+
+test('a jump can change only the port of a local project HTML preview', async () => {
+  const { jumpPage } = await import('../toolbar/page-key.js');
+  const here = new URL('http://127.0.0.1:62002/index.html');
+  const path = '/sub%20folder/iframe.html?viewMode=story&id=plans--annual#price';
+  const saved = 'http://127.0.0.1:61001' + path;
+  const result = jumpPage(saved, here, 'plans');
+  assert.equal(result.url.href, here.origin + path);
+  assert.equal(result.checkPreview, true);
+  assert.equal(jumpPage(saved, here, ''), null);
+  assert.equal(jumpPage('http://localhost:8130/test.htm', new URL('http://localhost:8131/'), 'game').url.href, 'http://localhost:8131/test.htm');
+  for (const other of ['https://remote.example/a.html', 'https://127.0.0.1:61001/a.html',
+    'http://localhost:61001/a.html', 'http://127.0.0.1:61001/movie.mp4', 'invalid://address/page.html']) {
+    assert.equal(jumpPage(other, here, 'plans'), null, other);
+  }
+  const hosted = new URL('https://review.example/p/demo/home');
+  assert.equal(jumpPage('https://review.example:444/plan.html', hosted, 'plans'), null);
+  const normal = jumpPage('/p/demo/pricing?year=2026', hosted, '');
+  assert.equal(normal.url.href, 'https://review.example/p/demo/pricing?year=2026');
+  assert.equal(normal.checkPreview, false);
+});

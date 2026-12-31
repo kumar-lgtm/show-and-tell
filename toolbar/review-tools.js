@@ -6,7 +6,7 @@ import { createHandoff, promptControl, agentPrompt, copyPrompt } from './handoff
 import { delivered, sentText } from './native/output.js';
 import { cleanReplay, stepLabel } from '../server/replay.js';
 import { activeProof, revision, roundSnapshot } from '../server/round.js';
-import { keyOf, pageKey, readConfig } from './page-key.js';
+import { jumpPage, keyOf, pageKey, readConfig } from './page-key.js';
 import { reviewerName, reviewerLabel, isMine, isForMe, ownsNote } from './reviewer.js';
 import { openCopyView } from './copy-open.js';
 import { GO_AHEAD } from './replies.js';
@@ -1157,6 +1157,7 @@ ${keysCSS}
     hideTip();
     if (next === 'done') next = 'inbox'; // Older integrations opened Send directly.
     pendingQuestion = null;
+    if (mode === 'inbox' && next !== mode) jump++;
     if (next && next !== 'edits') native()?.stopArrange(); // one thing over the page at a time; an unadded move is kept
     if (next !== 'variations' && experiment) { experiment.close();experiment=null; }
     if (next !== 'keys') stopWaiting();
@@ -1582,7 +1583,7 @@ ${keysCSS}
   }
   function elsewhereRow(a){
     const row=document.createElement('article');row.className='row';row.dataset.annotation=a.id;
-    const go=button('',()=>goTo(a),'ghost locate');go.innerHTML=svg('locate');go.title='Open this page';go.setAttribute('aria-label','Open '+pathOf(a.page));
+    const go=locateButton(()=>goTo(a));
     const meta=meta_(pathOf(a.page),...(connection?[Object.assign(document.createElement('span'),{className:'status',textContent:statusWord(a)})]:[]),go);meta.querySelector('.label').classList.add('page');row.append(byline(meta,a));
     if(a.edit)diff(row,a.edit.from,a.edit.to);else if(a.tweak)tweakDiff(row,a.tweak);else{const text=document.createElement('p');text.className='copy';text.textContent=a.note||a.comment||`${a.kind} change`;row.append(text);}
     if(a.resolution&&!open_(a)&&statusWord(a)!=='Withdrawn'){const r=document.createElement('p');r.className='hint';r.textContent=(a.status==='resolved'?'Done: ':'Set aside: ')+a.resolution;row.append(r);}
@@ -1629,9 +1630,30 @@ ${keysCSS}
     row.append(actions);return row;
   }
   const answerDrafts=new Map();
-  function goTo(a){ try { const u=new URL(a.page,location.href); if(u.origin===location.origin){
-      try { sessionStorage.setItem(jumpKey,JSON.stringify({id:a.id,path:keyOf(u.href),at:Date.now()})); } catch {}
-      location.assign(u.href); return; } } catch {} error='That page is on a different address.';renderMessage(); }
+  async function goTo(a) {
+    const token = ++jump, from = location.href;
+    const destination = jumpPage(a.page, location, project && readConfig().staticPreview === true);
+    if (!destination) { error = 'That page is on a different address.'; renderMessage(); return; }
+    const { url, checkPreview } = destination;
+    if (checkPreview) {
+      // The old process may be gone, and the file may have moved. Confirm
+      // the active preview still serves it before leaving the open Inbox.
+      const page = await fetch(endpoint + '/preview-page?note=' + encodeURIComponent(a.id),
+        { redirect:'error', signal:AbortSignal.timeout(4000) })
+        .then(r => r.ok ? r.json() : null).catch(() => null);
+      if (token !== jump || location.href !== from || mode !== 'inbox') return;
+      if (page?.available !== true) {
+        error = page?.available === false
+          ? 'Couldn’t find that page in this preview. Your note is still in the Inbox.'
+          : 'Couldn’t check the saved page. Reconnect to the preview and try again.';
+        renderMessage();
+        return;
+      }
+    }
+    try { sessionStorage.setItem(jumpKey, JSON.stringify({ id:a.id, path:keyOf(url.href), at:Date.now() })); }
+    catch { /* Still open the page if tab storage is unavailable. */ }
+    location.assign(url.href);
+  }
   document.addEventListener('keydown', e => {
     if (mode !== 'inbox' || focused || e.key !== 'Enter' || !(e.metaKey || e.ctrlKey) || e.repeat || e.isComposing || typing(e)) return;
     if (!e.composedPath().includes(panel) && e.target !== dock?.querySelector('[data-review=inbox]')) return;

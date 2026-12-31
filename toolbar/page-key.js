@@ -30,6 +30,23 @@ export function keyOf(raw) {
 
 export const pageKey = () => keyOf(location.href);
 
+/** Only the current origin can receive a jump. A saved local session may
+ * predate this preview's port. Never use the old port, even for a probe. */
+export function jumpPage(raw, current, localProject) {
+  if (!raw || typeof raw !== 'string') return null;
+  try {
+    const url = new URL(raw, current.href);
+    if (url.username || url.password || !['http:', 'https:'].includes(url.protocol)) return null;
+    if (url.origin === current.origin) return { url, checkPreview: false };
+    if (!localProject || url.protocol !== 'http:' || !url.port || !current.port ||
+        !['127.0.0.1', 'localhost'].includes(url.hostname) || url.hostname !== current.hostname ||
+        !/\.html?$/i.test(url.pathname)) return null;
+    // Change just the port. Re-parsing a pathname as a URL could change hosts.
+    url.port = current.port;
+    return url.origin === current.origin ? { url, checkPreview: true } : null;
+  } catch { return null; }
+}
+
 export function sessionKeyOf(raw) {
   if (!CONFIG.routeKey && CONFIG.routeHash !== true) return null;
   try { return routeOf(new URL(raw, typeof location !== "undefined" ? location.href : "https://review.invalid/"), CONFIG, true); }

@@ -17,6 +17,22 @@ export const isPage = (file) => /\.html?$/i.test(file);
 /** `gate` goes at the very start of <head>: it has to run before the game's own scripts. */
 const first = (html, gate) => { const at = /<head(?:\s[^>]*)?>/i.exec(html); return at ? html.slice(0, at.index + at[0].length) + `<script>${gate}</script>` + html.slice(at.index + at[0].length) : withLoader(html, gate); };
 
+// Both the file server and Inbox must agree on which pages this preview serves.
+function previewFile(root, path) {
+  if (path.split('/').some(part => part.startsWith('.'))) return null;
+  return realPathInside(root, path);
+}
+
+/** Only confirm a regular HTML page inside the active export. No network request. */
+export function hasPreviewPage(root, saved) {
+  try {
+    const file = previewFile(root, decodeURIComponent(new URL(saved).pathname));
+    if (!file || !isPage(file)) return false;
+    closeSync(openPlainFile(file).fd);
+    return true;
+  } catch { return false; }
+}
+
 export function createPages({ target, gate, directory, transform = html => html }) {
   const refused = new Set();
   const path = realpathSync(target), root = directory ? realpathSync(directory) : dirname(path);
@@ -31,8 +47,7 @@ export function createPages({ target, gate, directory, transform = html => html 
       if (!['GET', 'HEAD'].includes(req.method)) return say(405, 'Read only');
       const url = decodeURIComponent(new URL(req.url, 'http://x').pathname);
       if (url === '/') { res.writeHead(302, { Location: page }); return res.end(); }
-      if (url.split('/').some((part) => part.startsWith('.'))) return say(404, 'Not found'); // .env, .git
-      const file = realPathInside(root, url), type = file && TYPES[extname(file).toLowerCase()];
+      const file = previewFile(root, url), type = file && TYPES[extname(file).toLowerCase()];
       if (!file) return say(404, 'Not found');
       if (!type && !refused.has(url)) { refused.add(url); console.log(`Not sent to the page: ${url} (a kind of file this doesn’t know).`); }
       if (!type) return say(404, 'Not found');

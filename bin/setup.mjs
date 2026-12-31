@@ -92,7 +92,7 @@ async function main() {
   const port = args.port ? requested : await freePort(requested);
   const controls = game || options.game === false ? game : undefined;
   const gate = setupGate({ port, name, game: controls }) + (view ? '\n;(()=>{\n' + view + '\n})();' : '');
-  let url,
+  let url, previewRoot,
     provided = false;
   if (mode === 'vite') {
     let vite;
@@ -127,6 +127,7 @@ async function main() {
     if (options.entry) url = new URL(options.entry.split('/').map(encodeURIComponent).join('/'), url).href;
   } else {
     const page = createPages({ target: entry, gate, directory: plan.exported ? undefined : root, transform: args['preview-policy'] ? html => previewPolicy(html, port) : undefined });
+    previewRoot = page.root;
     const server = createServer(page.handler);
     await new Promise((ok, no) => server.once('error', no).listen(0, '127.0.0.1', ok));
     app = {
@@ -139,7 +140,7 @@ async function main() {
   }
   if (plan.storyId) url += '?viewMode=story&id=' + encodeURIComponent(plan.storyId);
   const config = toolbarConfig({ game: controls, framed: storybook, routeKey: storybook ? 'id' : null });
-  if (!provided) review = await acquireReviewServer({ name, port, config, origins: [new URL(url).origin] });
+  if (!provided) review = await acquireReviewServer({ name, port, config, previewRoot, origins: [new URL(url).origin] });
   const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(15000) });
   if (!response.ok || !(await response.text()).includes('__SAT_THREE__'))
     throw new Error('No early observer at ' + url + '. Check the app’s HTML entry or use --origin.');

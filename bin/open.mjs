@@ -73,7 +73,7 @@ pages.on('listening', () => { origin = `http://localhost:${pagePort}`; review();
 pages.listen(pagePort, '127.0.0.1');
 
 function review() {
-  const run = child = spawn(process.execPath, ['--no-warnings', fileURLToPath(new URL('./serve.mjs', import.meta.url)), '--origin', origin, '--name', name, '--port', String(reviewPort), '--src', src, ...(game ? ['--game'] : ['--media', player.root]),
+  const run = child = spawn(process.execPath, ['--no-warnings', fileURLToPath(new URL('./serve.mjs', import.meta.url)), '--origin', origin, '--name', name, '--port', String(reviewPort), '--src', src, ...(game ? ['--game', '--preview-root', player.root] : ['--media', player.root]),
     ...(args.agent ? ['--agent', args.agent] : []), ...(typeof args.build === 'string' ? ['--build', args.build] : [])], { stdio: ['ignore', 'pipe', 'pipe'] });
   let live = false, held = '';
   run.stderr.on('data', (d) => { if (live) process.stderr.write(d); else held += d; });

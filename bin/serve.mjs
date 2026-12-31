@@ -67,6 +67,7 @@ if (args.agent) {
   process.once('exit', liveAgent.close);
 }
 const app = createReviewApp({ name, base, origins: [origin, base], config, src, voiceLocal: true, liveAgent,
+  previewRoot: args.game && typeof args['preview-root'] === 'string' ? realpathSync(args['preview-root']) : undefined,
   ...(typeof args.media === 'string' ? { onNote: (note) => { filmPictures(name, note, args.media).catch(() => {}); } } : {}) });
 setMediaRoot(name, typeof args.media === 'string' ? args.media : null);
 const server = createServer((req, res) => app.handler(req, res));

@@ -6,30 +6,45 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { createServer } from 'node:http';
+import { cpSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 test('Inbox returns to a saved view and recovers safely when the target has changed', {
   skip: !process.env.SHOW_AND_TELL_BROWSER_TESTS, timeout: 75000
 }, async t => {
-  const { CLI, STORE, cleanup } = await import('./_seed.mjs');
+  const { CLI, STORE, cleanup, tree } = await import('./_seed.mjs');
   const { chromium } = createRequire(import.meta.url)(process.env.SHOW_AND_TELL_PLAYWRIGHT || 'playwright');
   const browser = await chromium.launch(process.env.SHOW_AND_TELL_CHROMIUM ? {executablePath:process.env.SHOW_AND_TELL_CHROMIUM} : {});
-  const root = fileURLToPath(new URL('../example/review',import.meta.url));
-  const app = spawn(process.execPath,[CLI,'setup',root],{ env:{...process.env,SHOW_AND_TELL_STORE:STORE} });
+  const root = tree({});
+  cpSync(fileURLToPath(new URL('../example/review',import.meta.url)), root, { recursive:true });
+  let app, url;
+  async function stop() {
+    if (app?.exitCode === null && app.signalCode === null) {
+      const exit = once(app,'exit');
+      app.kill();
+      await exit;
+    }
+  }
   t.after(async () => {
     await browser.close();
-    if (app.exitCode === null) { const exit=once(app,'exit'); app.kill(); await exit; }
-    cleanup();
+    await stop();
+    cleanup(root);
   });
-  const url = await new Promise((done,fail)=>{
-    let out='';
-    app.stdout.on('data', chunk => {
-      out += chunk;
-      const match = out.match(/Review at\s+(http:\/\/\S+)\n/);
-      if (match) done(match[1]);
+  async function launch(...options) {
+    app = spawn(process.execPath,[CLI,'setup',root,...options],{ env:{...process.env,SHOW_AND_TELL_STORE:STORE} });
+    url = await new Promise((done,fail)=>{
+      let out='';
+      app.stdout.on('data', chunk => {
+        out += chunk;
+        const match = out.match(/Review at\s+(http:\/\/\S+)\n/);
+        if (match) done(match[1]);
+      });
+      app.stderr.on('data', chunk => {out+=chunk;});
+      app.on('exit',()=>fail(new Error(out)));
     });
-    app.stderr.on('data', chunk => {out+=chunk;});
-    app.on('exit',()=>fail(new Error(out)));
-  });
+  }
+  await launch();
   const errors=[];
   async function visit(path) {
     const page = await browser.newPage({viewport:{width:1280,height:800}});
@@ -110,6 +125,55 @@ test('Inbox returns to a saved view and recovers safely when the target has chan
     await p.reload();await start();
     assert.equal(await field.inputValue(),'');
     await p.close();
+  });
+  await t.test('one click reopens a note on another page after a static preview changes ports', async t => {
+    const path = 'second%20page.html?mode=preview&v=2#finish';
+    const file = join(root,'second page.html');
+    cpSync(join(root,'story.html'), file);
+    const old = new URL(url);
+    const first = await visit(path);
+    await first.getByRole('tab',{name:'Finish'}).click();
+    const note = await add(first, first.locator('#two h1'));
+    await first.close();
+    await stop();
+
+    // Occupy the old port. A jump must never ask its new occupant for the page.
+    let requests = 0;
+    const other = createServer((req,res) => { requests++; res.writeHead(404); res.end(); });
+    other.listen(Number(old.port),old.hostname);
+    await once(other,'listening');
+    t.after(() => { other.closeAllConnections(); other.close(); });
+    // Offline exports may only connect to the toolbar's review server.
+    writeFileSync(join(root,'offline.html'), `<!doctype html><html><head>
+      <meta http-equiv="Content-Security-Policy" content="connect-src 'none'">
+      </head><body>Offline export</body></html>`);
+    await launch('--preview-policy');
+    assert.notEqual(new URL(url).port,old.port);
+    // Missing files should leave the Inbox open with no pending jump.
+    renameSync(file, file + '.moved');
+    const p = await visit('index.html');
+    const here = p.url();
+    const pending = () => p.evaluate(() => sessionStorage.getItem('sat-jump:' + window.__SAT_PROJECT__));
+    await jump(p,note.id);
+    await p.getByText(/Couldn’t find that page in this preview/).waitFor();
+    assert.equal(p.url(),here);
+    assert.equal(await pending(),null);
+
+    renameSync(file + '.moved', file);
+    await annotation(p,note.id).getByRole('button',{name:'Jump to location'}).click();
+    await p.waitForURL(new URL(path,url).href);
+    await highlight(p);
+    assert.equal(await p.locator('#two h1').isVisible(),true);
+    assert.equal(await pending(),null);
+    await p.close();
+
+    const offline = await visit('offline.html');
+    await jump(offline,note.id);
+    await offline.waitForURL(new URL(path,url).href);
+    await highlight(offline);
+    assert.equal(await offline.locator('#two h1').isVisible(),true);
+    assert.equal(requests,0);
+    await offline.close();
   });
   assert.deepEqual(errors,[]);
 });

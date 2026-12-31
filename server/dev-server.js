@@ -179,8 +179,8 @@ function watchOwner(entry, log) {
   entry.timer.unref();
 }
 
-async function start(entry, { name, port, config, log }) {
-  entry.app = createReviewApp({ name, base: entry.base, origins: [entry.base], config, voiceLocal: true });
+async function start(entry, { name, port, config, previewRoot, log }) {
+  entry.app = createReviewApp({ name, base: entry.base, origins: [entry.base], config, previewRoot, voiceLocal: true });
   if (await own(entry, log)) return;
   const other = await probe(entry.base);
   if (!other) throw new Error(`show-and-tell: port ${port} is in use by a different service. Pass a different \`port\` to the plugin (and the same port wherever the loader is rendered).`);
@@ -197,12 +197,13 @@ async function start(entry, { name, port, config, log }) {
  * @param {string} o.name
  * @param {number} [o.port]
  * @param {object} [o.config]      toolbar config (see toolbarConfig)
+ * @param {string} [o.previewRoot] canonical folder served by a local HTML preview
  * @param {string[]} [o.origins]   page origins to accept now; more can be added with handle.allow()
  * @param {boolean} [o.loopback]   accept any http(s)://localhost|127.0.0.1 origin (when the dev
  *                                 server's own origin isn't knowable, as in Next.js)
  * @param {{info:Function,warn:Function}} [o.log]
  */
-export async function acquireReviewServer({ name, port = DEFAULT_PORT, config = {}, origins = [], loopback = false, log = console }) {
+export async function acquireReviewServer({ name, port = DEFAULT_PORT, config = {}, previewRoot, origins = [], loopback = false, log = console }) {
   assertSlug(name);
   port = Number(port);
   let entry = registry.get(port);
@@ -229,7 +230,7 @@ export async function acquireReviewServer({ name, port = DEFAULT_PORT, config = 
       },
     };
     entry.log = log;
-    entry.ready = start(entry, { name, port, config, log });
+    entry.ready = start(entry, { name, port, config, previewRoot, log });
     registry.set(port, entry);
     entry.ready.catch(() => { if (registry.get(port) === entry) registry.delete(port); });
   }

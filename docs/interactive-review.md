@@ -64,7 +64,13 @@ A saved reviewer preference takes precedence.
 
 ## Reopening the right view
 
-In the local Inbox, choose **Jump to location**. Show and tell checks
+In the local Inbox, choose **Jump to location** beside a note. If a local
+static HTML preview restarts on a new port, open the same project and
+jump from any page. Show and tell checks the file in the running preview
+and reopens it with the query and fragment saved for that page. If the file is missing,
+the Inbox stays open. You can restore the file and try again.
+
+Show and tell checks
 the saved scroll position, target and any recorded time. It can reopen
 a matching tab panel or disclosure, and use Reveal or a single non-looping
 Swiper to return to a slide. A CSS animation can be held briefly. For

@@ -22,6 +22,7 @@ import { editTarget } from './apply.js';
 import { placeCopy } from './copy-place.js';
 import { checkCopyEdits, relativeParts } from './copy-edit.js';
 import { createFreshness } from './freshness.js';
+import { hasPreviewPage } from './pages.js';
 import { picturesOf } from './pictures.js';
 import { basename as pictureName } from 'node:path';
 import { shotFile, storeShot } from './shots.js';
@@ -67,6 +68,7 @@ export const twin = (o) => o.includes('//localhost') ? o.replace('//localhost', 
  *                             (`http://127.0.0.1:55930`) or a root path on the page's own origin (`/__show-and-tell`)
  * @param {string[]} [o.origins] page origins allowed to call it cross-origin
  * @param {object} [o.config]  extra toolbar config (critique, layoutIntent, framed, routeKey, …)
+ * @param {string} [o.previewRoot] static preview folder, server only
  * @param {string} [o.src]     the project's source root, read by copy edit mode (default: cwd).
  *                             Never sent to the page.
  * @param {Iterable<string>|false} [o.hosts]  Host header values to answer (DNS-rebinding guard).
@@ -76,7 +78,7 @@ export const twin = (o) => o.includes('//localhost') ? o.replace('//localhost', 
  *                             gate and a public (tunnel) host that is not known in advance.
  *                             `false` turns the check off.
  */
-export function createReviewApp({ name, base, origins = [], config = {}, hosts, voiceTranscriber, voiceLocal = false, voiceLimits, voiceBudget, src = process.cwd(), remote = false, liveAgent, onNote }) {
+export function createReviewApp({ name, base, origins = [], config = {}, hosts, voiceTranscriber, voiceLocal = false, voiceLimits, voiceBudget, previewRoot, src = process.cwd(), remote = false, liveAgent, onNote }) {
   if (liveAgent && remote) throw new Error('Live agents require a local server.');
   if (liveAgent) config = { ...config, agentWork: { connection: liveAgent.id, agent: liveAgent.label, since: Date.now() } };
   const allowed = new Set(origins.flatMap((o) => [o, twin(o)]));
@@ -135,6 +137,7 @@ ${js(reviewConfig({
   layoutIntent: false,
   ...Object.fromEntries(Object.entries(config).filter(([, v]) => v != null)),
   localHandoff: !remote,
+  ...(!remote && previewRoot ? { staticPreview: true } : {}),
 }))}
 ${js(kvBridge(`${base}/__kv`))}
 var s = document.createElement("script"); s.src = ${JSON.stringify(`${base}/show-and-tell.js`)}; s.defer = true;
@@ -223,6 +226,13 @@ document.head.appendChild(s);
         const r = bundleResponse(bundlePath(), req.headers);
         res.writeHead(r.status, r.headers);
         return res.end(req.method === 'HEAD' ? undefined : r.body ?? undefined);
+      }
+      // The project supplies the saved page and the preview supplies its root.
+      // A restricted offline page can ask us even when it can't fetch itself.
+      if (path === '/__ag/preview-page' && previewRoot && !remote) {
+        if (req.method !== 'GET') return send(res, 405, { error: 'read only' });
+        const note = openProject(name, { src }).get(url.searchParams.get('note'));
+        return send(res, 200, { available: !!note && hasPreviewPage(previewRoot, note.page) });
       }
       if (path === '/__ag/agent-work' && config.agentWork) {
         if (req.method !== 'GET') return send(res, 405, { error: 'read only' });
