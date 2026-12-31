@@ -95,7 +95,11 @@ export function cli(args, { env = {}, cwd } = {}) {
   }
 }
 
-export const cleanup = (...dirs) => { for (const d of [STORE, ...dirs]) rmSync(d, { recursive: true, force: true }); };
+// A preview can finish writing a frame as the test exits. Allow a short
+// retry for a busy temp store and still surface a persistent cleanup error.
+export const cleanup = (...dirs) => {
+  for (const d of [STORE, ...dirs]) rmSync(d, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+};
 
 /** A voice note: one spoken passage anchored to a target, as toolbar/voice.js posts it. */
 export async function seedVoice(name, { comment, sessionId, passage, targetId, label = 'Region: hero', path = '/' }) {

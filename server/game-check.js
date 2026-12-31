@@ -292,8 +292,11 @@ const gap = ([a, b], [c, d]) => Math.max(0, c - b, a - d);
 /** Where a thing was seen, as a stretch along each axis: something that walks has no one place. */
 const reach = (o) => o.range || o.at.map((v) => [v, v]);
 const between = (o, p) => { const [r, q] = [reach(o), reach(p)]; return Math.hypot(...r.map((x, k) => gap(x, q[k]))); };
-/** How far those stretches may lie apart without anybody having moved it. */
-const settledIn = (o, p) => Math.max(1e-4, 0.05 * Math.max(o.size || 0, p.size || 0)) + Math.max(o.wander || 0, p.wander || 0);
+// The gap already excludes the sampled ranges. Allow measurement noise or
+// another partial stride. A gap as wide as the entire stride is a new place.
+const samePlace = (o, p, distance = between(o, p)) =>
+  distance <= Math.max(1e-4, 0.05 * Math.max(o.size || 0, p.size || 0)) ||
+  distance < Math.max(o.wander || 0, p.wander || 0);
 /** One of its measures, more than it changes by itself. */
 const resized = (o, p, k) => gap(o.dims[k], p.dims[k]) > Math.max(0.02 * Math.max(o.dims[k][1], p.dims[k][1]), 1e-6) + (o.dims[k][1] - o.dims[k][0]) + (p.dims[k][1] - p.dims[k][0]);
 const restyled = (o, p) => Object.keys(o.look).filter((k) => k !== 'pose' && o.look[k] !== null && p.look[k] !== null && p.look[k] !== undefined && o.look[k] !== p.look[k]);
@@ -311,13 +314,13 @@ function removed(c, before, after) {
   // The survey only lists visible meshes. A direct lookup can still find
   // the selected object when every frame happened to catch it hidden.
   if (after.shown === false) return say(null, 'Hidden in the scene. Play it to check whether it returns.');
-  const was = before.objects.filter((o) => alike(o, it) && !o.me).length + 1, now = after.objects.filter((o) => alike(o, it)), here = now.some((o) => between(o, it) <= settledIn(it, o)), roams = it.wander > 0.25 * (it.size || 0);
+  const was = before.objects.filter((o) => alike(o, it) && !o.me).length + 1, now = after.objects.filter((o) => alike(o, it)), here = now.some((o) => samePlace(o, it)), roams = it.wander > 0.25 * (it.size || 0);
   if (now.length >= was) return here || roams ? say(false, 'Still in the scene') : say(null, 'Not there now, but there are as many like it as before');
   if (was - now.length > 1) return say(null, `${was - now.length} like it went, not one`);
   if (was > 1 && here) return say(false, 'One like it went, but not this one');
   if (was > 1 && (roams || !before.sure)) return say(null, 'One like it went. Whether it was this one can’t be told');
   // Shrunk to a dot or made see-through is not gone: something like that stands there now and didn't before.
-  const room = Math.max(1e-4, 0.1 * it.size) + 2 * it.wander, altered = after.objects.some((o) => o.shape === it.shape && apart(o.at, it.at) <= room && !before.objects.some((x) => !x.me && alike(x, o) && between(x, o) <= settledIn(x, o)));
+  const room = Math.max(1e-4, 0.1 * it.size) + 2 * it.wander, altered = after.objects.some((o) => o.shape === it.shape && apart(o.at, it.at) <= room && !before.objects.some((x) => !x.me && alike(x, o) && samePlace(x, o)));
   return altered ? say(null, 'It is still there, but it looks different') : say(true, 'Gone');
 }
 
@@ -326,7 +329,7 @@ export function compare(before, after) {
   const left = new Set(after), moved = [], rest = [], stopped = [];
   const take = (o, fits, met) => { let best = null, off = Infinity; for (const p of left) if (fits(p)) { const d = apart(o.at, p.at); if (d < off) { best = p; off = d; } } if (best) { left.delete(best); met?.(best); } return best; };
   // Things standing where they were first, so that one removed doesn't make its neighbours look moved.
-  const second = before.filter((o) => !take(o, (p) => alike(o, p) && !turned(o, p) && between(o, p) <= settledIn(o, p), (p) => { if (settled(o, p)) stopped.push(o); }));
+  const second = before.filter((o) => !take(o, (p) => alike(o, p) && !turned(o, p) && samePlace(o, p), (p) => { if (settled(o, p)) stopped.push(o); }));
   for (const o of second) (take(o, (p) => alike(o, p)) ? moved : rest).push(o);
   const changed = [], gone = [];
   for (const o of rest) ((o.name && take(o, (p) => p.name === o.name)) || take(o, (p) => p.shape === o.shape) ? changed : gone).push(o);
@@ -338,8 +341,8 @@ export function compare(before, after) {
 /** What else is different about the thing pointed at. */
 function besides(asks, before, after) {
   const a = before.target, b = after.target, out = [], grew = Math.abs(b.size - a.size), pair = (k) => `${a.dims[k][1]} → ${b.dims[k][1]}`;
-  const axes = ['x', 'y', 'z'], off = axes.map((_, k) => gap(reach(a)[k], reach(b)[k])), room = settledIn(a, b) + (asks('size', 'width', 'height') ? grew : 0);
-  if (!asks(...axes) ? between(a, b) > room : axes.some((m, k) => !asks(m) && off[k] > room)) out.push('it also moved' + (asks(...axes) ? ' another way' : ''));
+  const axes = ['x', 'y', 'z'], off = axes.map((_, k) => gap(reach(a)[k], reach(b)[k])), growth = asks('size', 'width', 'height') ? grew : 0;
+  if (!asks(...axes) ? !samePlace(a, b, between(a, b) - growth) : axes.some((m, k) => !asks(m) && !samePlace(a, b, off[k] - growth))) out.push('it also moved' + (asks(...axes) ? ' another way' : ''));
   const sized = [0, 1, 2].filter((k) => resized(a, b, k));
   if (!asks('size', 'width', 'height') && sized.length) out.push(`its size changed too (${pair(sized[0])})`);
   if (asks('size')) { const way = Math.sign(b.size - a.size); if (sized.some((k) => Math.sign(b.dims[k][1] - a.dims[k][1]) === -way)) out.push('it didn’t change evenly: ' + [0, 1, 2].map(pair).join(', ')); }

@@ -58,6 +58,14 @@ test('a new name is no difference; a new look, size or place, a missing or an ex
   const bob = (x) => o('coin', 'gold', x, { wander: 0.3, range: [[x - 0.15, x + 0.15], [0, 0], [0, 0]] }), pulse = (lo, hi) => o('orb', 'red', 0, { dims: [[lo, hi], [lo, hi], [lo, hi]] });
   assert.deepEqual(counts([bob(0)], [bob(0.4)]), [0, 0, 0, 0]); assert.deepEqual(counts([bob(0)], [bob(30)]), [0, 1, 0, 0]);
   assert.deepEqual(counts([pulse(0.95, 1.05)], [pulse(0.97, 1.06)]), [0, 0, 0, 0]); assert.deepEqual(counts([pulse(0.95, 1.05)], [pulse(1.9, 2.1)]), [1, 0, 0, 0]);
+  // The game fixture patrols x = 3 ± 1.5 before the edit and x = 9 ± 1.5 after.
+  // Catching both extremes must not turn two disjoint patrols into the same route.
+  const patrol = (x, radius) => o('foe', 'red', x, { wander: 2 * radius, range: [[x - radius, x + radius], [0, 0], [0, 0]] });
+  for (const radius of [1.42, 1.49, 1.5]) {
+    assert.deepEqual(counts([patrol(3, radius)], [patrol(9, radius)]), [0, 1, 0, 0]);
+    assert.deepEqual(counts([patrol(3, radius)], [patrol(3, 1.5)]), [0, 0, 0, 0]);
+  }
+  assert.deepEqual(counts([o('box', 'red', 0)], [o('box', 'red', 0.04)]), [0, 0, 0, 0], 'ignore small jitter');
   const live = (x, lively) => o('foe', 'red', x, { wander: lively.length ? 1 : 0, lively }); assert.equal(compare([live(0, ['moves'])], [live(0, [])]).stopped.length, 1); assert.equal(compare([live(0, ['moves'])], [live(0, ['moves'])]).stopped.length, 0);
   const spark = (x) => o('spark', 'white', x, { comes: true }); assert.deepEqual(counts([spark(0), spark(1)], [spark(5)]), [0, 0, 0, 0]); assert.deepEqual(counts([spark(0)], []), [0, 0, 1, 0]);
 });
