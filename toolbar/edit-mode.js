@@ -674,7 +674,7 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
       // Rewriting a line another reviewer changed makes it a new edit of mine:
       // their committed note keeps their wording, and mine gets its own id
       // rather than PATCHing theirs.
-      if (!mineRec(prior)) { drop(PENDING + id); prior = {}; }
+      if (!mineRec(prior)) { drop(PENDING + id); prior = prior.viaShare ? { viaShare: true } : {}; } // added to, their words are still theirs
       const reviewer = reviewerName();
       const clientId = prior.clientId || crypto.randomUUID();
       const start = starts.get(id) || (prior.place ? {} : startOf(node));
@@ -738,6 +738,7 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
         // One of several with the same path (a button on every card): which one.
         ...(edit.node ? nthOf(edit.node) : at?.nth ? { nth: at.nth } : {}),
         ...(reviewer ? { reviewer } : {}),
+        ...(rec.viaShare ? { viaShare: true } : {}), // typed by someone on a share link (server/app.js)
       } };
     });
     const saved = [];
@@ -958,15 +959,16 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
   }
   function attachTo(doc) {
     // The one accent, #FF5436, at the alphas the indigo had (UX review 4, N8).
+    // A ring only. A tint replaces the element's own background, and white text
+    // on a dark button went white on white while it was being edited.
     // Keep the highlight instantaneous. A transition on the edited node
     // becomes part of getAnimations() and cannot replay on a clean page.
     const style = doc.createElement("style");
     style.textContent = `
       body.sk-editing [data-sk-edit] { border-radius: 5px; cursor: text; user-select: text; -webkit-user-select: text;
         box-shadow: 0 0 0 1px rgba(255,84,54,.28); }
-      body.sk-editing [data-sk-edit]:hover { background: rgba(255,84,54,.07); }
-      body.sk-editing [data-sk-edit]:focus { outline: none; background: rgba(255,84,54,.08);
-        box-shadow: 0 0 0 2px rgba(255,84,54,.9); }`;
+      body.sk-editing [data-sk-edit]:hover { box-shadow: 0 0 0 2px rgba(255,84,54,.5); }
+      body.sk-editing [data-sk-edit]:focus { outline: none; box-shadow: 0 0 0 2px rgba(255,84,54,.9); }`;
     doc.head.appendChild(style);
 
     // A deck can advance on pointerdown, before the caret or click exists.

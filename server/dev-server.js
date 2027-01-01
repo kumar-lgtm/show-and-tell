@@ -44,6 +44,8 @@ export function toolbarConfig({ framed, routeKey, routeHash, critique, layoutInt
 }
 
 const LOOPBACK = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
+/** A host name of the project's own, not this machine's address on the network (`vite --host`). */
+const named = (o) => !LOOPBACK.test(o) && !/^https?:\/\/(?:\[|\d+\.\d+\.\d+\.\d+(?::|$))/.test(o);
 const LOOPBACK_ADDR = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 
 async function probe(base) {
@@ -149,8 +151,7 @@ async function own(entry, log, why) {
   server.unref();
   entry.server = server;
   entry.external = null;
-  const unregister = registerServer({ port: entry.port, name: entry.name, origin: null, kind: 'plugin', signals: false });
-  server.once('close', unregister); // release() closes it while the host process lives on
+  entry.record();
   log.info(`show-and-tell: review server for "${entry.name}" on ${entry.base}${why ? ` (${why})` : ''} · notes: show-and-tell feedback ${entry.name} list`);
   return true;
 }
@@ -216,6 +217,7 @@ export async function acquireReviewServer({ name, port = DEFAULT_PORT, config = 
       allow(o) {
         const fresh = !mine.has(o);
         for (const v of [o, twin(o)]) mine.add(v);
+        if (fresh && entry.server && named(o)) entry.record();
         if (entry.app) for (const v of mine) entry.app.allowed.add(v);
         const ext = entry.external;
         if (!ext || !fresh || (ext.origin || []).includes(o)) return;
@@ -228,6 +230,12 @@ export async function acquireReviewServer({ name, port = DEFAULT_PORT, config = 
         if (ext.takesOrigins) registerOrigins(entry.base, name, [o, twin(o)]).then((ok) => { if (!ok) warn(); });
         else warn();
       },
+    };
+    // For `--shot` and `check`: a host name of the project's own (`http://myapp.test:5173`),
+    // known only once the dev server says so. A localhost port can change under us.
+    entry.record = () => {
+      const origin = [...mine].find((o) => named(o)) || null;
+      entry.server.once('close', registerServer({ port, name, origin, kind: 'plugin', signals: false })); // release() closes it while the host process lives on
     };
     entry.log = log;
     entry.ready = start(entry, { name, port, config, previewRoot, log });

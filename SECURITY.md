@@ -22,7 +22,11 @@
   server tell coding agents to change only what a note asks for on the page.
   `feedback apply` writes text edits into markup, script, content and
   translation files only; it never edits `package.json`, scripts, CI, tool
-  config or dotfiles, and without `--yes` it only prints the diff.
+  config or dotfiles, and without `--yes` it only prints the diff. An edit that
+  came over `share`, or that someone there changed, is never written by `--yes`
+  alone: a person reads its diff and passes the code shown with it to
+  `--include-shared`. Notes left over a share before 0.8.1 carry no such mark:
+  read their diffs, or clear them, before the first `--yes` after updating.
 - **Voice** runs a local Whisper model on `127.0.0.1`. The first run builds a
   Python environment from pinned versions
   (`skill/show-and-tell/scripts/voice-requirements.txt`) and downloads the

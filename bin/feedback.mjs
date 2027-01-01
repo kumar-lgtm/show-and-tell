@@ -59,7 +59,7 @@ const USAGE = [
   `       show-and-tell feedback <name> annotate <page url> "<comment>" [--selector <css>] [--severity ${SEVERITIES.join('|')}] [--replace] [--create]`,
   '                                           [--suggest-text "<new text>" | --suggest-tweak "<property>=<value>"]',
   '       show-and-tell feedback <name> clear-critique',
-  '       show-and-tell feedback <name> apply [id…] [--sent] [--yes] [--include-code <id,…>] [--src <dir>]',
+  '       show-and-tell feedback <name> apply [id…] [--sent] [--yes] [--include-code <id,…>] [--include-shared <id@code,…>] [--src <dir>]',
   '       show-and-tell feedback <name> export [--format md|json] [--all] [--github | --pr <n>] [--repo owner/name] [--label x] [--yes]',
 ].join('\n');
 const COMMANDS = new Set(['list', 'json', 'wait', 'resolve', 'dismiss', 'reply', 'acknowledge', 'shot', 'check', 'annotate', 'clear-critique', 'apply', 'export']);
@@ -230,8 +230,9 @@ try {
   }
 
   if (cmd === 'apply') {
+    const idList = (v) => (typeof v === 'string' ? v.split(',').map((x) => x.trim()).filter(Boolean) : []);
     const ids = [id, ...rest].filter(Boolean);
-    const result = await applyEdits(p, { ids, sent: !!args.sent, yes: !!args.yes, includeCode: typeof args['include-code'] === 'string' ? args['include-code'].split(',').map((x) => x.trim()).filter(Boolean) : [] });
+    const result = await applyEdits(p, { ids, sent: !!args.sent, yes: !!args.yes, includeCode: idList(args['include-code']), includeShared: idList(args['include-shared']) });
     console.log(renderApply(result, { yes: !!args.yes }));
     process.exit(result.results.some((r) => r.status === 'failed') ? 1 : 0);
   }

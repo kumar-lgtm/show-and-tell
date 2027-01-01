@@ -118,14 +118,14 @@ export function sharedField(key, value) {
 }
 
 /** Answer one toolbar API request (`rest` is the path after the endpoint). */
-export function handle(request, name, rest, { remote = false } = {}) {
+export function handle(request, name, rest, { remote = false, port } = {}) {
   // A share may reuse a project that previously ran locally. Session reads,
   // joins and write responses must all leave local view and replay data out.
   // The event stream already sends only its small set of message fields.
   const json = (body, status = 200, headers = {}) => Response.json(
     remote ? JSON.parse(JSON.stringify(body, sharedField)) : body, { status, headers });
   return handleReviewApi({
-    request, remote, env: database(name), site: { id: name, reviewEnabled: true }, rest, json,
+    request, remote, port, env: database(name), site: { id: name, reviewEnabled: true }, rest, json,
     apiError: (error, status) => json({ error }, status), now: () => Date.now() / 1000,
   });
 }

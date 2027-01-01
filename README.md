@@ -15,7 +15,14 @@ https://github.com/user-attachments/assets/0d701b98-2316-4212-ab39-d03d41027506
 
 [Watch on the web](https://www.braveenkumar.com/?project=show-and-tell#sandbox) · The demo uses the CLI and a local script to apply the changes between shots.
 
-**New in 0.8.0** · Hold **C** from the closed toolbar and click to leave one
+**New in 0.8.1** · A security fix for anyone who uses `share`, and a round of
+repairs. `feedback apply --yes` no longer writes a text edit that came over a
+share link until you have read its diff and passed on
+[the code shown with it](docs/agent-reference.md#apply-what-it-writes-and-skips).
+Send saves or names a note that failed to save, markers stay on their own row,
+and the closed toolbar leaves the page's size and speed alone.
+
+**Quick comments and 3D** · Hold **C** from the closed toolbar and click to leave one
 comment. Release C and finish the note to give the project its controls back.
 A tap on C keeps Comment open. On touchscreens, hold a target to inspect
 its layers. The comment box makes room for the selected point and follows
@@ -571,7 +578,7 @@ a few seconds. `wait` exits 3 when it times out with nothing new.
 
 To have your coding agent run the loop, point it at [`AGENTS.md`](AGENTS.md).
 
-**Proof and plans.** `--shot` loads the note's page in headless Chromium at
+**Proof and plans.** `--shot` loads the note's path from this project's own dev server in headless Chromium at
 the viewport the reviewer left the note at (the toolbar stands down in it),
 outlines the target, and attaches a picture cropped to it; **Check the fix**
 shows it under what the agent said. It needs Playwright with Chromium, found

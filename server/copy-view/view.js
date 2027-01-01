@@ -46,6 +46,7 @@ let snap, U;
 const fields = new Map();   // key → [element]   key = unit id, or `dom:<n>` for text not found in source
 const original = new Map(); // key → display text as loaded
 const current = new Map();  // key → edited text (only when it differs)
+const theirs = new Set();   // keys whose words began as a share visitor's: what is saved from them says so too
 const sent = new Map();     // key → {annotationId, to, status, kind}
 const meta = new Map();     // key → {kind: 'unit' | 'free', unit?, item?, label}
 const items = [];           // rendered items: {el, keys, place, maybe, sec}
@@ -281,7 +282,7 @@ function summary() {
 function saveDrafts() {
   try {
     const out = {};
-    for (const [k, v] of current) if (unsaved(k)) out[k] = { to: v, from: original.get(k) };
+    for (const [k, v] of current) if (unsaved(k)) out[k] = { to: v, from: original.get(k), ...(theirs.has(k) ? { viaShare: true } : {}) };
     localStorage.setItem(draftsKey(), JSON.stringify(out));
   } catch { /* private mode */ }
 }
@@ -289,6 +290,7 @@ function loadDrafts() {
   try {
     const saved = JSON.parse(localStorage.getItem(draftsKey()) || '{}');
     for (const [k, d] of Object.entries(saved)) {
+      if (d?.viaShare) theirs.add(k);
       if (!original.has(k) || original.get(k) !== d.from) continue; // the source changed: the draft no longer applies
       current.set(k, d.to);
       for (const f of fields.get(k) || []) fill(f, d.to);
@@ -1004,7 +1006,7 @@ function noteId(prefix, identity) {
 
 function noteFor(key, to) {
   const m = meta.get(key);
-  const common = { url: snap.url, reviewContext: snap.reviewContext, intent: 'edit', viewport: snap.viewport || undefined, ...(snap.reviewer ? { reviewer: snap.reviewer } : {}), comment: `Change to: "${collapse(to)}"` };
+  const common = { url: snap.url, reviewContext: snap.reviewContext, intent: 'edit', viewport: snap.viewport || undefined, ...(snap.reviewer ? { reviewer: snap.reviewer } : {}), comment: `Change to: "${collapse(to)}"`, ...(theirs.has(key) ? { viaShare: true } : {}) };
   // Text that can't be placed goes as an ordinary FROM → TO note: `apply` searches for it.
   if (m.kind === 'free' || checks.get(key)?.status === 'cant') {
     return { ...common, id: noteId('copyview', `${m.item?.selector || ''}|${original.get(key)}`), kind: 'edit', element: m.item?.tag || m.unit?.tag || '', elementPath: m.item?.selector || m.unit?.path || '', edit: { id: `copyview:${key}`, from: collapse(original.get(key)), to: collapse(to) } };
@@ -1108,6 +1110,7 @@ async function loadSent() {
       const u = a.copy.unit;
       const key = byUnit.get(`${u.file}:${u.start}:${u.raw}`);
       if (!key) continue;
+      if (a.viaShare) theirs.add(key);
       sent.set(key, { annotationId: a.id, to: a.copy.to, status: a.status, kind: 'copy' });
       if (!current.has(key)) { current.set(key, a.copy.to); for (const f of fields.get(key) || []) fill(f, a.copy.to); }
     }

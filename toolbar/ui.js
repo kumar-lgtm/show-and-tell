@@ -166,7 +166,7 @@ export function othersOpen({ slots = [], hosts = [] } = {}) {
  */
 export const WIDE = 900;
 const surfaces = new Map(); // element -> 'right' | 'bottom'
-let insetStyle = null, insetKey = '', insetFrame = 0, insetTimer = 0;
+let insetStyle = null, insetKey = '', insetFrame = 0, insetTimer = 0, addedBelow = 0, scrolls = false;
 const TOOLTIP_ROOM = 36; // the toolbar's own button tooltips open above it
 
 function shown(n) {
@@ -204,8 +204,7 @@ export function hostChrome() {
   return { top: Math.round(top), bottom: Math.round(bottom) };
 }
 /** Current insets: {top, right, bottom} in px. */
-export function currentInsets() {
-  const band = toolbarBand();
+export function currentInsets(band = toolbarBand()) {
   let right = 0, bottom = band.bottom;
   for (const [el, side] of surfaces) {
     const r = shown(el);
@@ -215,6 +214,19 @@ export function currentInsets() {
   }
   return { top: Math.round(band.top), right: Math.round(right), bottom: Math.round(Math.min(bottom, innerHeight * 0.8)) };
 }
+/**
+ * What the page itself gives up, which is less: the closed launcher floats over
+ * it, and a page that fits its window (an app, a deck) is never made to scroll.
+ * Padding there showed the reviewer a layout that isn't the real one.
+ */
+function pageInsets() {
+  if (!toolbarShell()?.classList.contains('expanded')) { scrolls = false; return currentInsets({ top: 0, bottom: 0 }); }
+  // Measured only with none of our padding in the page, which adds its height on
+  // some and not on others. The answer holds until the bar closes or the page changes.
+  if (!addedBelow) scrolls = document.documentElement.scrollHeight > innerHeight + 1;
+  const band = toolbarBand();
+  return currentInsets({ top: band.top, bottom: scrolls ? band.bottom : 0 });
+}
 export function scheduleInsets() {
   if (insetFrame) return;
   insetFrame = requestAnimationFrame(() => { insetFrame = 0; applyInsets(); });
@@ -222,11 +234,11 @@ export function scheduleInsets() {
 function applyInsets() {
   // Never reflow under an in-flight drag: its start point is in the old layout.
   if (window.__SAT_POINTER_DRAG__) { setTimeout(scheduleInsets, 120); return; }
-  const inset = currentInsets();
-  const key = JSON.stringify(inset);
+  const covered = currentInsets(), inset = pageInsets();
+  const key = JSON.stringify([covered, inset]);
   if (key === insetKey) return;
-  insetKey = key;
-  if (!inset.top && !inset.right && !inset.bottom) { insetStyle?.remove(); insetStyle = null; announceInsets(inset); return; }
+  insetKey = key; addedBelow = inset.bottom;
+  if (!inset.top && !inset.right && !inset.bottom) { insetStyle?.remove(); insetStyle = null; announceInsets(covered); return; }
   // Add to the page's own root padding rather than replacing it.
   insetStyle?.remove();
   const chrome = hostChrome();
@@ -241,17 +253,18 @@ function applyInsets() {
     (inset.bottom ? 'padding-bottom:' + (pad.bottom + inset.bottom) + 'px!important;' : '') +
     'scroll-padding:' + Math.max(inset.top, chrome.top) + 'px ' + inset.right + 'px ' + Math.max(inset.bottom, chrome.bottom) + 'px 0!important}';
   document.head.append(insetStyle);
-  announceInsets(inset);
+  announceInsets(covered);
 }
 function announceInsets(inset) {
   window.__SAT_INSETS__ = inset;
   document.dispatchEvent(new CustomEvent('show-and-tell:insets', { detail: inset }));
 }
 /** Remove every reservation and the stylesheet (teardown). */
-export function destroyInsets() { surfaces.clear(); clearInterval(insetTimer); insetTimer = 0; insetStyle?.remove(); insetStyle = null; insetKey = ''; }
+export function destroyInsets() { surfaces.clear(); clearInterval(insetTimer); insetTimer = 0; insetStyle?.remove(); insetStyle = null; insetKey = ''; addedBelow = 0; scrolls = false; }
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function' && typeof document?.addEventListener === 'function' && typeof requestAnimationFrame === 'function') {
   window.addEventListener('resize', scheduleInsets);
   document.addEventListener('show-and-tell:toolbar-position', scheduleInsets);
+  document.addEventListener('show-and-tell:route', () => { scrolls = false; scheduleInsets(); });
   // The toolbar animates open and closed, and can be dragged: a cheap re-measure.
   insetTimer = setInterval(scheduleInsets, 500);
 }
@@ -912,8 +925,12 @@ function locateElement(a) {
   if (!a) return null;
   const paths = [a.elementPath, a.selector, a.fullPath];
   if (paths.some(path => / >>> |⟨shadow⟩|\[data-/.test(path))) return pickTarget(paths, noteHints(a));
-  const kept = bound.get(a.id);
-  if (kept?.isConnected) return kept;
+  // Bound once, so a reflow moves the marker with its element. One of several is
+  // looked at again when it says something else: a list that re-uses its rows
+  // for other records keeps the element and changes what it is about.
+  // By the id it was made with: the server's comes a moment later.
+  const id = String(a.clientId || a.id), held = bound.get(id), kept = held?.el.isConnected ? held.el : null;
+  if (kept && (!held.says || held.says() === held.said)) return kept;
   // A fixed, multi-element or area note has no single element to follow.
   if (a.isFixed || a.isMultiSelect || a.elementBoundingBoxes?.length) return null;
   const path = a.selector || a.fullPath || a.elementPath;
@@ -921,22 +938,30 @@ function locateElement(a) {
   let list;
   try { list = [...document.querySelectorAll(path)].filter((n) => !n.closest('[data-feedback-toolbar]')); } catch { return null; }
   if (!list.length) return null;
-  // Several elements share a path (every p in a section): the one whose box
-  // is closest to the box recorded when the note was made, or, for a note
-  // made elsewhere (Fix it on an agent note sends only a point), the one
-  // nearest that point.
-  const bb = a.boundingBox;
-  const px = ((Number(a.x) || 0) / 100) * (a.viewport?.width || innerWidth), py = Number(a.y) || 0;
-  let best = null, score = Infinity;
-  for (const n of list) {
-    const r = n.getBoundingClientRect();
-    const s = bb
-      ? Math.abs(r.width - bb.width) + Math.abs(r.height - bb.height) + Math.abs(r.left - bb.x) + Math.abs(r.top + scrollY - bb.y)
-      : Math.max(0, r.left - px, px - r.right) + Math.max(0, r.top + scrollY - py, py - r.bottom - scrollY);
-    if (s < score) { score = s; best = n; }
+  // Several elements share a path (every p in a section): the one in the same
+  // card, then with the same words, then closest to the box recorded when the
+  // note was made, or, for a note made elsewhere (Fix it on an agent note
+  // sends only a point), to that point. On a tie the one it had.
+  const point = { x: ((Number(a.x) || 0) / 100) * (a.viewport?.width || innerWidth), y: Number(a.y) || 0 };
+  let best = list[0], only = null;
+  if (list.length > 1) {
+    const out = {}; best = pickTarget([path], { ...noteHints(a), point }, out); only = out.only;
+    if (!list.includes(best)) { best = kept || list[0]; only = null; }
+    // The element it had says something else. Usually that is the agent's edit, and
+    // it stays. It left only when what set it apart is now on exactly one other:
+    // the heading of its card, or words that no other one had.
+    if (kept && best !== kept && !(held.only?.card && only?.card) && !(held.only?.words && only?.words)) { best = kept; only = held.only; }
+    else if (best === kept) only = held.only;
   }
-  if (best) bound.set(a.id, best);
+  const says = list.length > 1 ? whatItSays(best, list) : null;
+  bound.set(id, { el: best, only, says, said: says?.() });
   return best;
+}
+/** What one of several look-alikes says, with the card it is in: read again later, without a search. */
+function whatItSays(el, list) {
+  let card = el;
+  while (card.parentElement && card.parentElement !== document.body && !list.some((n) => n !== el && card.parentElement.contains(n))) card = card.parentElement;
+  return () => `${card.contains(el)}\n${el.textContent}\n${card === el ? '' : (card.querySelector('h1,h2,h3,h4,h5,h6,legend,caption,figcaption') || card).textContent}`;
 }
 export function recordVisible(el) {
   if (!onScreen(el)) return false;
@@ -976,8 +1001,8 @@ if (typeof window !== 'undefined' && typeof document?.addEventListener === 'func
   installChromeCSS();
   markerLayer('notes', noteEntries);
   // Virtualizers swap records without resizing the document.
-  const repositionRows = () => {
-    if ([...notes.values()].some(n => n.reviewContext?.group || recordPath(n.elementPath))) scheduleMarkers();
+  const repositionRows = e => {
+    if ([...notes.values()].some(n => n.reviewContext?.group || recordPath(n.elementPath) || (!e && n.nth))) scheduleMarkers();
   };
   document.addEventListener('scroll', repositionRows, { capture:true, passive:true });
   if (typeof MutationObserver === 'function') {

@@ -259,6 +259,8 @@ export function createNotes({ endpoint, page, reviewer = () => '', owns = () => 
     add, edit, remove, clear, refresh, setSession, retry, turn, ingest, find,
     get page() { return here; },
     get waiting() { return unsent.length; },
+    /** Notes the server does not have yet: on this page or another, on their way, or refused. */
+    unsaved() { return unsent.filter((u) => !u.dropped).map((u) => ({ id: u.note.id, here: u.page === here, sending: sending.has(u.note.id), refused: u.status !== undefined && !willRetry(u.status) })); },
     list: () => [...notes.values()].filter(isOpen).sort((a, b) => (Number(a.timestamp) || 0) - (Number(b.timestamp) || 0)),
   };
 }

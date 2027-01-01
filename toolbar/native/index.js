@@ -226,11 +226,17 @@ export function createNative({ endpoint, belongs = () => true, contextFor, copy 
   // cursor flag on our own root if the user opens the toolbar during startup.
   const cursorHost = document.querySelector('script[src*="/_next/"],script#__NEXT_DATA__') ? root : document.documentElement;
 
+  const crosshair = document.createElement('style');
+  crosshair.textContent = ':where(body) * { cursor: crosshair; }';
+
   // ---- keeping it all in step ----
   function sync() {
     if (flow.state.arranging && elsewhere()) stopArrange(); // Edit text, Tweak or Talk has the page now
     const on = picking();
     cursorHost.toggleAttribute('data-sat-picking', on);
+    // Only while picking: a rule that looks for the flag from <body> (`:has`) had the
+    // browser restyle the whole page on each change to it, with the toolbar closed.
+    if (cursorHost === root) { if (on) root.append(crosshair); else crosshair.remove(); }
     picker.frames(on);
     if (!on) { picker.cancel(); picker.clear(); }
   }
@@ -251,6 +257,7 @@ export function createNative({ endpoint, belongs = () => true, contextFor, copy 
   for (const e of ['show-and-tell:edit-change', 'show-and-tell:tweak-change', 'show-and-tell:slot', 'show-and-tell:voice-capture']) document.addEventListener(e, sync);
   document.addEventListener('show-and-tell:annotations-refresh', () => notes.refresh().catch(() => {}));
   document.addEventListener('show-and-tell:health', (e) => { if (e.detail?.ok) { notes.retry(); notes.refresh().catch(() => {}); } });
+  document.addEventListener('show-and-tell:alive', () => { if (notes.waiting) notes.retry(); });
   document.addEventListener('show-and-tell:note-reopen', (e) => {
     const { targetElement: element, selectedText, drawn, ...rest } = e.detail || {};
     if (!composer.yields()) return;

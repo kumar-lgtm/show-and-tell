@@ -81,7 +81,7 @@ export function createChecker(project, { backend = (note) => backendFor(note, pr
     const restarted = same && (old.restarted || (old.proof && old.proof.status !== 'passed' && plain(old.proof.summary)) || (!kind.same(old.before, shot) && 'the page had already changed'));
     write(id, { asked: asked(note), plan, before: shot, at: Date.now(), attempt: 0, ...(restarted ? { restarted } : {}) });
     const covered = parsed.every((g) => plan.checks.some((c) => c.metric === g.metric && c.op === g.op));
-    return { id, goals: plan.checks.length ? kind.goalsText(plan, note) : '', human: plan.human, own: goals.length > 0 && !covered, found: kind.found(shot), ...viewLine(shot, note), ...(restarted ? { restarted } : {}) };
+    return { id, goals: plan.checks.length ? kind.goalsText(plan, note) : '', human: plan.human, own: goals.length > 0 && !covered, found: kind.found(shot), ...(kind.byEye?.(note) ? { byEye: kind.byEye(note) } : {}), ...viewLine(shot, note), ...(restarted ? { restarted } : {}) };
   }
 
   async function after(id, { signal = new AbortController().signal } = {}) {
@@ -151,7 +151,7 @@ export function renderVerdict(r) {
     ...r.checks.map((c) => `  ${MARK[c.status]} ${c.label}: ${c.detail}${c.status === 'failed' && c.goal ? ` (${c.goal.toLowerCase()})` : ''}`)].join('\n');
 }
 export function renderRecord(r, { cli = true } = {}) {
-  return [`recorded → ${r.id} · ${r.goals ? `goals: ${r.goals}` : `no goal yet, so this only shows whether anything else changed. Add one with ${cli ? '--goal' : 'goals'}`}`,
+  return [`recorded → ${r.id} · ${r.goals ? `goals: ${r.goals}` : r.byEye ? `${r.byEye}.` : `no goal yet, so this only shows whether anything else changed. Add one with ${cli ? '--goal' : 'goals'}`}`,
     r.own && '  The note says this exactly, so its own words are the goal.',
     r.human && r.goals && '  Part of it can’t be measured, so the reviewer decides at the end.',
     !r.found && '  The target was not visible on a fresh load, so the reviewer may have to decide.',

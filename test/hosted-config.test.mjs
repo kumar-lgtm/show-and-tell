@@ -44,3 +44,13 @@ test('a jump can change only the port of a local project HTML preview', async ()
   assert.equal(normal.url.href, 'https://review.example/p/demo/pricing?year=2026');
   assert.equal(normal.checkPreview, false);
 });
+
+test('over a share, a loopback page is a path of the share each reviewer has open, never another host', async () => {
+  const { jumpPage } = await import('../toolbar/page-key.js');
+  for (const here of ['http://localhost:8080/a', 'http://localhost:55940/', 'https://quick-fox.trycloudflare.com/a']) {
+    const at = new URL(here), jump = (raw) => jumpPage(raw, at, '', true)?.url.href ?? null;
+    assert.equal(jump('http://127.0.0.1:55940/pricing?a=1#b'), `${at.origin}/pricing?a=1#b`);
+    assert.equal(new URL(jump('http://127.0.0.1:55940//evil.example/p')).origin, at.origin);
+    assert.equal(jump('https://evil.example/p'), null);
+  }
+});

@@ -72,7 +72,7 @@ export const css = `
 html[data-sk-picture] .sat-outline[data-kind=hover] { background: transparent; border-color: transparent; }
 .sat-name { position: absolute; max-width: min(280px, calc(100vw - 16px)); padding: 3px 7px; border-radius: 6px; background: ${INK}; color: ${CHALK}; font: 500 12px/1.4 ${FONT}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sat-name[data-hint]::after { content: attr(data-hint); margin-left: 8px; opacity: .72; font-weight: 400; }
-:where(html[data-sat-picking] body,body:has(> #sat-root[data-sat-picking])) * { cursor: crosshair; }
+:where(html[data-sat-picking] body) * { cursor: crosshair; } /* Next.js: index.js adds its own while picking */
 
 /* ---- markers ---- */
 .sat-markers { position: absolute; left: 0; top: 0; height: 0; z-index: ${LEVEL.markers}; }

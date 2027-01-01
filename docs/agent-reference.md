@@ -64,8 +64,14 @@ carry their exact span (`at: file:line path`), so `apply` writes them
 without searching. Text edits only write when their old text occurs exactly once, and skips (with a
 reason) any whose new text could break the file: `<`, `>`, `{`, `}` in JSX or
 HTML (`.js`/`.ts` files count, they may hold JSX), or a quote that could end
-the string the text sits in. Fix the skipped ones by hand, and run the
-project's tests afterwards.
+the string or attribute the text sits in. In JSON, YAML, TOML, CSV, front matter
+and Markdown it also skips text the format would read as syntax, such as
+`title: Pricing: what teams pay`. Code, tags, link targets
+and template code are held too: a text edit only writes where the old text is
+certainly copy. An edit that came over a share link is shown in the dry run
+and written only with `--include-shared <id@code>`, once the person you work for has
+read its diff. Fix the skipped ones by hand, and run the project's tests
+afterwards.
 
 ## Handing the round off
 

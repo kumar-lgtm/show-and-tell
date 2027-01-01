@@ -32,12 +32,19 @@ export const pageKey = () => keyOf(location.href);
 
 /** Only the current origin can receive a jump. A saved local session may
  * predate this preview's port. Never use the old port, even for a probe. */
-export function jumpPage(raw, current, localProject) {
+export function jumpPage(raw, current, localProject, shared = false) {
   if (!raw || typeof raw !== 'string') return null;
   try {
     const url = new URL(raw, current.href);
     if (url.username || url.password || !['http:', 'https:'].includes(url.protocol)) return null;
     if (url.origin === current.origin) return { url, checkPreview: false };
+    // Over `share` a page on the loopback is this same share, which each reviewer
+    // reaches at an address of their own (localhost, a forwarded port, a tunnel).
+    if (shared && ['127.0.0.1', 'localhost'].includes(url.hostname)) {
+      const here = new URL(current.origin);
+      here.pathname = url.pathname; here.search = url.search; here.hash = url.hash;
+      return here.origin === current.origin ? { url: here, checkPreview: false } : null;
+    }
     if (!localProject || url.protocol !== 'http:' || !url.port || !current.port ||
         !['127.0.0.1', 'localhost'].includes(url.hostname) || url.hostname !== current.hostname ||
         !/\.html?$/i.test(url.pathname)) return null;

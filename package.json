@@ -1,6 +1,6 @@
 {
   "name": "@kumar-lgtm/show-and-tell",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "private": true,
   "type": "module",
   "description": "Show and tell: a review toolbar for your local dev server. Reviewers comment, talk, edit text and tweak styles in the page; a coding agent reads, answers and resolves the notes from the terminal.",

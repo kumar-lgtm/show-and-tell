@@ -393,6 +393,7 @@ export function describeAnnotation(a = {}) {
   // A box the reviewer drew: its size, and which part of its element it covers (target.js).
   if (a.box && describeBox(a.box)) rows.push(["box", describeBox(a.box)]);
   // One of several elements with this selector (every card has the button): which one.
+  if (a.viaShare) rows.push(["from", "a share link, so `apply` writes it only with --include-shared"]);
   if (a.nth && describeNth(a.nth)) rows.push(["which", describeNth(a.nth)]);
   if (a.viewport?.width && a.viewport?.height) rows.push(["viewport", `${a.viewport.name || "captured"} · ${a.viewport.width}×${a.viewport.height}`]);
   // A page with its own timeline: when the note was left, and what was playing then (playhead.js).

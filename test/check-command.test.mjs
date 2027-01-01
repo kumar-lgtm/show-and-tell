@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { STORE, cleanup, seedNote, uniqueName, cli } from './_seed.mjs';
 import { openProject } from '../server/agent.js';
 import { createChecker, renderVerdict } from '../server/check.js';
-import { webBackend } from '../server/backends.js';
+import { webBackend, shotPage } from '../server/backends.js';
+import { registerServer } from '../server/registry.js';
 import { readGoal, goalProblem } from '../server/intent.js';
 import { handle } from '../server/store.js';
 
@@ -172,4 +173,32 @@ test('records of notes closed some other way are swept up', async () => {
   const other = await seedNote(project.name, { comment: 'Make this bigger' });
   await checker.before(other.id, { goals: ['fontSize larger'] });
   assert.equal(readdirSync(dir).length, 1);
+});
+
+test('a note on one object in a canvas is never measured by the canvas around it', async () => {
+  const kind = webBackend({ name: 'x', root: '.' }), signal = new AbortController().signal;
+  for (const note of [{ id: 'a', comment: 'Make the mug taller', three: { name: 'Mug' }, point: { of: 'canvas' } }, { id: 'b', comment: 'Set height to 200px', surface: { id: 'dial', label: 'Dial' }, point: { of: 'canvas' } }]) {
+    assert.match(kind.goalProblem(readGoal('height larger'), note), /one object in a canvas.*reviewer decides.*no goal/);
+    assert.deepEqual(await kind.plan(note, async () => assert.fail('no planner'), signal), { checks: [], human: true });
+    const proof = kind.judge({ checks: [], human: true }, note, page(40), page(56));
+    assert.equal(proof.status, 'unavailable', 'the reviewer decides; a right fix is not reported as failed');
+    assert.match(proof.summary, /Jump to the note and compare the (3D object|part)/);
+  }
+  assert.equal(kind.goalProblem(readGoal('fontSize larger'), { id: 'c', comment: 'Make this bigger' }), undefined);
+  assert.equal(kind.goalProblem(readGoal('fontSize larger'), { id: 'd', comment: 'Make this bigger', surface: { kind: 'component', label: 'my-price' } }), undefined, 'an ordinary component is measured');
+});
+
+test('--shot opens the note\'s path on this project\'s own server, not the address in the note', () => {
+  const name = uniqueName('shot'), port = 40000 + process.pid % 20000, drop = [];
+  const at = (page) => shotPage({ id: 'n', page }, name);
+  assert.equal(at('http://localhost:5173/a?b=1#c'), 'http://localhost:5173/a?b=1#c', 'a local page with nothing running');
+  assert.throws(() => at('https://quick-fox.trycloudflare.com/a'), /no review server/);
+  drop.push(registerServer({ port, name, origin: 'http://localhost:4321', kind: 'share', signals: false }));
+  assert.equal(at('https://quick-fox.trycloudflare.com/a?b=1'), 'http://localhost:4321/a?b=1', 'the dev server behind the share');
+  drop.push(registerServer({ port: port + 1, name, origin: 'http://localhost:4400', signals: false }));
+  assert.equal(at('http://127.0.0.1:9/admin/env'), 'http://localhost:4400/admin/env');
+  assert.equal(at('http://localhost:4321/a'), 'http://localhost:4321/a', 'an address one of them has is kept');
+  for (const path of ['//127.0.0.1:9/admin', '//evil.example/p', '/\\\\evil.example/p'])
+    assert.equal(new URL(at('https://quick-fox.trycloudflare.com' + path)).origin, 'http://localhost:4400', path);
+  for (const d of drop) d();
 });

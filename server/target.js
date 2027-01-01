@@ -28,7 +28,9 @@ export function noteHints(a) {
   const region = boxRegion(a);
   // Where it sat before a live edit (live-check.js), in case the edit changed its words.
   const place = a?.proof?.place;
-  return { texts, box, ...(region ? { region } : {}), ...(place ? { place } : {}) };
+  // The card or row it was in (nthOf): identical buttons differ only by that.
+  const near = cleanNth(a?.nth)?.near;
+  return { texts, box, ...(near ? { near } : {}), ...(region ? { region } : {}), ...(place ? { place } : {}) };
 }
 
 /**
@@ -51,22 +53,23 @@ export function describeScope(out) {
 
 /**
  * The element on this page a note is about: the first selector that matches
- * anything, and among its matches the one with the note's words, then the one
- * nearest the note's box. With no selector that matches, the element that
+ * anything, and among its matches the one in the note's card or row, then with
+ * its words, then the one nearest the note's box. With no selector that matches, the element that
  * says the note's words. Runs in the page.
  *
  * `host >>> path` (selector.js SCOPE) is looked for only inside that component
  * or frame. When the host is gone, is one of several, or cannot be read, the
  * answer is null and `out.review` says why: a look-alike elsewhere is not it.
  * @param {string[]} selectors  best first
- * @param {{texts?: string[], box?: {x, y, width, height}|null, place?: {selector, nth, count, only}}} [hints]
+ * @param {{texts?: string[], near?: string, point?: {x, y}, box?: {x, y, width, height}|null, place?: {selector, nth, count, only}}} [hints]
  * @param {{place?: object, review?: 'missing'|'ambiguous'|'frame'}} [out]  receives the place of the match, for next time, and why a person has to look
  * @returns {Element|null}
  */
 export function pickTarget(selectors, hints, out) {
   const norm = (s) => String(s ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
   const wants = ((hints && hints.texts) || []).map(norm).filter((t) => t.length >= 2);
-  const box = hints && hints.box, place = hints && hints.place;
+  const box = hints && hints.box, place = hints && hints.place, point = hints && hints.point;
+  const near = norm(hints && hints.near);
   const wordsOf = (n) => norm(n.textContent || (n.getAttribute && (n.getAttribute('alt') || n.getAttribute('aria-label'))) || n.value);
   const chosen = (n, sel, list) => {
     if (out) out.place = { selector: sel, nth: list.indexOf(n), count: list.length, only: wants.includes(wordsOf(n)) && list.filter((x) => wants.includes(wordsOf(x))).length === 1 };
@@ -111,8 +114,8 @@ export function pickTarget(selectors, hints, out) {
     } else if (steps.length) roots.push(root);
     let list;
     try { list = Array.from(root.querySelectorAll(path)); } catch { continue; }
-    list = list.filter((n) => {
-      if (ours(n)) return false;
+    const peers = list.filter((n) => !ours(n));
+    list = peers.filter((n) => {
       const r = n.getBoundingClientRect();
       return r.width > 0 || r.height > 0;
     });
@@ -128,21 +131,35 @@ export function pickTarget(selectors, hints, out) {
       const moved = place.only && !wants.includes(wordsOf(list[place.nth])) ? list.filter((n) => wants.includes(wordsOf(n))) : [];
       return chosen(moved.length === 1 ? moved[0] : list[place.nth], sel, list);
     }
-    let best = list[0], bestWords = -1, bestFar = Infinity;
-    for (const n of list) {
-      const own = wordsOf(n);
-      let words = 0;
-      for (const w of wants) {
-        if (own === w) { words = 2; break; }
-        if (own.length >= 2 && (own.includes(w) || w.includes(own))) words = 1;
-      }
-      const r = n.getBoundingClientRect();
-      const far = box
-        ? Math.abs(r.left + dx - box.x) + Math.abs(r.top + dy + window.scrollY - box.y) + Math.abs(r.width - box.width) + Math.abs(r.height - box.height)
-        : 0;
-      if (words > bestWords || (words === bestWords && far < bestFar)) { best = n; bestWords = words; bestFar = far; }
-    }
-    return chosen(best, sel, list);
+    // The heading of the largest box around a match that holds no other one, as
+    // nthOf (selector.js) read it when the note was made. Counted in one pass.
+    const held = new Map();
+    if (near) for (const n of peers) for (let up = n.parentElement; up; up = up.parentElement) held.set(up, (held.get(up) || 0) + 1);
+    const inCard = (n) => {
+      if (!near) return 0;
+      let card = n;
+      while (card.parentElement && card.parentElement.tagName !== 'BODY' && held.get(card.parentElement) === 1) card = card.parentElement;
+      if (card === n || !card.querySelector) return 0;
+      const head = card.querySelector('h1,h2,h3,h4,h5,h6,legend,caption,figcaption');
+      const named = [head && head.textContent, card.getAttribute('aria-label'), card.textContent].map(norm).find(Boolean) || '';
+      return named.slice(0, 60).trim() === near ? 1 : 0;
+    };
+    const rows = list.map((n) => {
+      const own = wordsOf(n), r = n.getBoundingClientRect();
+      const words = wants.includes(own) ? 2 : own.length >= 2 && wants.some((w) => own.includes(w) || w.includes(own)) ? 1 : 0;
+      const moved = box ? Math.abs(r.left + dx - box.x) + Math.abs(r.top + dy + window.scrollY - box.y) : Infinity;
+      const far = box ? moved + Math.abs(r.width - box.width) + Math.abs(r.height - box.height)
+        : point ? Math.max(0, r.left - point.x, point.x - r.right) + Math.max(0, r.top + window.scrollY - point.y, point.y - r.bottom - window.scrollY) : 0;
+      return { n, card: inCard(n), words, moved, far };
+    });
+    // No card says what the note's did: this one was reworded, so a look-alike that
+    // kept the old words is not it if something still stands where the note was.
+    const reworded = near && !rows.some((r) => r.card);
+    const rank = (r) => [r.card, reworded && r.moved <= 2 ? 1 : 0, r.words, -r.far];
+    const best = rows.reduce((a, b) => { const x = rank(a), y = rank(b), i = x.findIndex((v, k) => v !== y[k]); return i >= 0 && y[i] > x[i] ? b : a; });
+    // What tells it from the others, for a caller that follows it (ui.js).
+    if (out) out.only = { card: best.card === 1 && rows.filter((r) => r.card).length === 1, words: best.words === 2 && rows.filter((r) => r.words === 2).length === 1 };
+    return chosen(best.n, sel, list);
   }
   // No selector matched (an All text edit names a place in the source, a box
   // note several things at once, or the page has changed): the element whose

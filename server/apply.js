@@ -14,7 +14,7 @@
 //   - Literal matching: every character of the reviewer's text is escaped.
 //   - A file is written whole, through a temp file and a rename, or not at all.
 //   - The default is a dry run. `yes` writes, then resolves each applied note.
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, renameSync, statSync, lstatSync, readdirSync, realpathSync, chmodSync, rmSync, openSync, fstatSync, closeSync, constants as fsConstants } from 'node:fs';
 import { join, relative, resolve, sep, basename, dirname, extname } from 'node:path';
@@ -23,6 +23,7 @@ import { IGNORE_GLOBS, isOpen } from './agent.js';
 import { narrowCandidates } from './narrow-edit.js';
 import { planUnitEdit, applySplices, relocate, freshPlan, currentUnit } from './copy-edit.js';
 import { scanFile } from './copy-map.js';
+import { certainlyCopy, syntaxProblem } from './syntax.js';
 
 const MAX_BYTES = 1024 * 1024;
 const LOCKFILES = new Set(['pnpm-lock.yaml', 'package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'bun.lock', 'bun.lockb',
@@ -37,23 +38,6 @@ const SCRIPT_EXT = new Set(['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.mts'
 const MARKUP_EXT = new Set([...SCRIPT_EXT, '.html', '.htm', '.hbs', '.handlebars', '.mdx', '.xml',
   '.svg', '.ejs', '.njk', '.liquid', '.erb', '.php']);
 const QUOTES = ['\'', '"', '`'];
-// Characters that end a run of copy when scanning out from a match. An apostrophe
-// between letters (it's, Bob's) is part of the copy, not a delimiter.
-const STOP = /[<>{}()=;'"`]/;
-
-/** Is the match plain markup text (`>…<`, `}…{`), so a quote in it can't end a string? */
-function inMarkupText(content, start, end) {
-  const isStop = (i) => {
-    const c = content[i];
-    if (c === "'" && /\p{L}/u.test(content[i - 1] || '') && /\p{L}/u.test(content[i + 1] || '')) return false;
-    return STOP.test(c);
-  };
-  let i = start - 1;
-  while (i >= 0 && !isStop(i)) i--;
-  let j = end;
-  while (j < content.length && !isStop(j)) j++;
-  return (content[i] === '>' || content[i] === '}') && (content[j] === '<' || content[j] === '{');
-}
 // Files an edit note may change: page copy lives in markup, scripts, content and
 // translation files. Everything else (package.json, shell scripts, CI, build and
 // tool config, dotfiles) is off limits even when the old text matches there,
@@ -256,6 +240,7 @@ export function replaceFile(rootReal, abs, before, after) {
  * @param {string[]} [o.ids]  only these notes (default: every open text edit)
  * @param {boolean} [o.sent]  only versions included in the latest Send
  * @param {boolean} [o.yes]   write the files and resolve the notes
+ * @param {string[]} [o.includeShared]  `<note id>@<code>` for a diff from a share link that a person has read and okayed
  * @param {string[]} [o.includeCode]  note ids whose held change (code-like text, a URL or an email) a person has okayed
  * @param {string[]} [o.files]  the source files to search, when the caller has listed them
  * @param {Function} [o.beforeWrite]  called with `yes`, right before any write, with {results, textOf};
@@ -263,7 +248,14 @@ export function replaceFile(rootReal, abs, before, after) {
  * @returns {Promise<{root, results: Array<{id, status: 'apply'|'applied'|'already'|'skipped'|'failed', reason?, file?, line?, diff?, from?, to?}>}>}
  *   status `apply` is a dry-run plan; `applied` was written and resolved.
  */
-export async function applyEdits(p, { ids = [], sent = false, yes = false, includeCode = [], files: listed, beforeWrite } = {}) {
+export async function applyEdits(p, { ids = [], sent = false, yes = false, includeCode = [], includeShared = [], files: listed, beforeWrite } = {}) {
+  const okayed = new Map(includeShared.map((s) => { const at = s.lastIndexOf('@'); return at < 0 ? [s, ''] : [s.slice(0, at), s.slice(at + 1)]; }));
+  // Why a shared note can't be written: '' when the diff is the one that was okayed.
+  const shareHold = (a, r) => {
+    r.seal = `${a.id}@${diffCode(r.diff)}`;
+    if (`${a.id}@${okayed.get(a.id)}` === r.seal) return '';
+    return okayed.get(a.id) === undefined ? SHARE_HELD : SHARE_CHANGED;
+  };
   const allowCode = new Set(includeCode); // note ids a person has okayed
   const root = p.root;
   let rootReal;
@@ -314,7 +306,7 @@ export async function applyEdits(p, { ids = [], sent = false, yes = false, inclu
   // all against the file as it was read, so two edits in one file can't shift
   // each other. Find-and-replace edits then run on the result.
   const scanned = new Map(); // rel → copy-map units, for the code-or-copy check
-  const copyResults = planCopyEdits(notes.filter((a) => !a.missing && isCopy(a) && isOpen(a)), { files, textOf, allowCode });
+  const copyResults = planCopyEdits(notes.filter((a) => !a.missing && isCopy(a) && isOpen(a)), { files, textOf, allowCode, shareHold, yes });
 
   const results = [];
   for (const a of notes) {
@@ -390,15 +382,23 @@ export async function applyEdits(p, { ids = [], sent = false, yes = false, inclu
     if (before && before === after && `"'\``.includes(before) && sp.text.includes(before)) {
       Object.assign(r, { status: 'skipped', file: rel, line, reason: `the text sits in a ${before}…${before} string and the new text contains ${before}. Edit by hand` }); continue;
     }
+    const unitHere = () => {
+      if (!scanned.has(rel)) scanned.set(rel, scanFile(rel, f.content));
+      return scanned.get(rel).find((u) => u.start <= m.index && m.index + m[0].length <= u.end);
+    };
     // In script files the text may sit in a string literal that starts before the
     // match ('Fresh coffee, roasted daily…'). Unless it is clearly JSX/template
     // text, a quote the old text didn't have could end that string early.
     if (SCRIPT_EXT.has(extname(rel).toLowerCase())) {
-      const added = QUOTES.filter((q) => sp.text.includes(q) && !from.includes(q));
-      if (added.length && !inMarkupText(f.content, m.index, m.index + m[0].length)) {
+      // Its own quote is never safe, even when the old text had one (escaped).
+      const added = QUOTES.filter((q) => sp.text.includes(q) && (!from.includes(q) || q === unitHere()?.quote));
+      if (added.length && !/^(?:jsx|html)-text$/.test(unitHere()?.kind || '')) {
         Object.assign(r, { status: 'skipped', file: rel, line, reason: `the new text adds ${added.join(' ')}, which could end the string this text sits in (${extname(rel)}). Edit by hand` }); continue;
       }
     }
+    // Data, front matter, attributes, Markdown: words that would be syntax there wait for a person.
+    const syntax = syntaxProblem(rel, f.content, sp.start, sp.end, sp.text, unitHere());
+    if (syntax) { Object.assign(r, { status: 'skipped', file: rel, line, reason: `${syntax} (${extname(rel)}). Edit by hand` }); continue; }
     // In a script or markup file, outside plain text between tags, the old text
     // must sit in a string or attribute the scanner reads as copy: an href, a URL
     // in an inline <script>, a key or selector is code, whatever the note says.
@@ -409,13 +409,16 @@ export async function applyEdits(p, { ids = [], sent = false, yes = false, inclu
       return true;
     };
     if (LINKISH.test(from) || LINKISH.test(to)) { if (held('changes a URL or email address')) continue; }
-    else if (MARKUP_EXT.has(extname(rel).toLowerCase()) && !inMarkupText(f.content, m.index, m.index + m[0].length)) {
-      if (!scanned.has(rel)) scanned.set(rel, scanFile(rel, f.content));
-      const unit = scanned.get(rel).find((u) => u.start <= m.index && m.index + m[0].length <= u.end);
-      if ((!unit || unit.copy === 'no') && held('changes a string that looks like code')) continue;
-    }
+    else if (!certainlyCopy(rel, f.content, m.index, m.index + m[0].length, unitHere()) && held('changes a string that looks like code')) continue;
     const next = f.content.slice(0, sp.start) + sp.text + f.content.slice(sp.end);
     r.diff = unifiedDiff(rel, f.content, next, sp.start, sp.end, sp.start + sp.text.length);
+    const hold = a.viaShare && shareHold(a, r);
+    if (hold) {
+      // Shown against the file as it is: no later diff may rest on one nobody has okayed.
+      Object.assign(r, yes ? { status: 'skipped', reason: hold } : { status: 'apply' }, { file: rel, line });
+      continue;
+    }
+    delete r.seal;
     f.content = next;
     scanned.delete(rel); // the spans moved: the next note in this file reads it afresh
     Object.assign(r, { status: 'apply', file: rel, line });
@@ -446,6 +449,15 @@ export async function applyEdits(p, { ids = [], sent = false, yes = false, inclu
 
 // Notes come from whoever can reach the review page (over `share`, someone else),
 // so a change to what looks like code (a URL, key, selector) waits for a person.
+// No check on the words can promise that an edit is harmless in every file, so
+// somebody else's words are written only after a person has read the diff.
+const SHARE_HELD = 'held: it came over a share link. Read its diff (the same command without --yes), check it with the person you work for, then re-run with the --include-shared code it shows';
+const SHARE_CHANGED = 'held: this is not the diff that was okayed. The note or the file has changed since, or the code is missing. Read it again without --yes';
+/** A diff as a short code: the file and the lines taken out and put in, so an okay can't cover words nobody read. */
+const diffCode = (diff) => {
+  const [from, , , ...lines] = diff.split('\n');
+  return createHash('sha256').update([from, ...lines.filter((l) => l[0] !== ' ')].join('\n')).digest('hex').slice(0, 12);
+};
 const CODE_HELD = 'held: it changes a URL, an email address or text that looks like code (a key, selector or logic). Check it with the person you work for; if they want it, re-run with --include-code <this id>';
 // A URL, a bare domain with a path, or an email address: where a note could point people or data elsewhere.
 const LINKISH = /(https?:\/\/|www\.)|[\w.+-]+@[\w-]+\.[a-z]{2,}|\b[a-z0-9-]+\.[a-z]{2,}\//i;
@@ -459,7 +471,7 @@ const isCopy = (a) => a.kind === 'copy' && a.copy && typeof a.copy.unit === 'obj
  * refused. Sets each file's new content.
  * @returns {Map<id, result>}
  */
-function planCopyEdits(notes, { files, textOf, allowCode = new Set() }) {
+function planCopyEdits(notes, { files, textOf, allowCode = new Set(), shareHold, yes = false }) {
   const out = new Map();
   const known = new Set(files);
   const byFile = new Map(); // rel → [{start, end, text, id}]
@@ -500,16 +512,18 @@ function planCopyEdits(notes, { files, textOf, allowCode = new Set() }) {
       if (!allowCode.has(a.id)) { skip(CODE_HELD, { file: rel, line: lineOf(f.original, loc.at) }); continue; }
       r.warning = linkLike ? 'changes a URL or email address' : 'changes a string that looks like code';
     }
+    if (/^(?:string|template)$/.test(u.kind) && /<[a-z/!]/i.test(to)) { skip('the new text has markup, which a string can put on the page as HTML. Edit by hand', { file: rel, line: lineOf(f.original, loc.at) }); continue; }
     const abs = now.splices.map((sp) => ({ start: loc.at + sp.start, end: loc.at + sp.end, text: sp.text, id: a.id }));
     const taken = byFile.get(rel) || [];
     // Overlapping ranges, or two edits at one point where either inserts: the order would decide the result.
     const clash = taken.find((t) => abs.some((x) => (x.start < t.end && t.start < x.end) || (x.start === t.start && (x.start === x.end || t.start === t.end))));
     if (clash) { skip(`overlaps another copy edit in this round (${clash.id}). Apply that one first`, { file: rel }); continue; }
-    byFile.set(rel, [...taken, ...abs]);
     const start = Math.min(...abs.map((x) => x.start)), end = Math.max(...abs.map((x) => x.end));
     const after = applySplices(f.original, 0, abs);
     const delta = after.length - f.original.length;
     Object.assign(r, { status: 'apply', file: rel, line: lineOf(f.original, loc.at), diff: unifiedDiff(rel, f.original, after, start, end, end + delta) });
+    const hold = a.viaShare && shareHold(a, r);
+    if (!hold) { delete r.seal; byFile.set(rel, [...taken, ...abs]); } else if (yes) Object.assign(r, { status: 'skipped', reason: hold });
   }
   for (const [rel, splices] of byFile) { const f = textOf(rel); f.content = applySplices(f.original, 0, splices); }
   return out;
@@ -533,7 +547,7 @@ export function renderApply({ root, results }, { yes = false } = {}) {
   if (!results.length) return `No open text edits. Nothing to apply under ${root}.`;
   out.push(yes ? `Applied under ${root}.` : `Dry run under ${root}: nothing written. Re-run with --yes to write these and resolve the notes.`);
   for (const r of writes) {
-    out.push('', `[${r.id}] ${r.file}:${r.line}${r.warning ? ` · WARNING: ${r.warning}` : ''}${r.resolution ? ` · resolved` : ''}${r.resolveError ? ` · NOT resolved: ${r.resolveError}` : ''}`, r.diff);
+    out.push('', `[${r.id}] ${r.file}:${r.line}${r.warning ? ` · WARNING: ${r.warning}` : ''}${r.seal ? ` · from a share link: written only with --include-shared ${r.seal}` : ''}${r.resolution ? ` · resolved` : ''}${r.resolveError ? ` · NOT resolved: ${r.resolveError}` : ''}`, r.diff);
   }
   if (already.length) {
     out.push('', `Already in source${yes ? ' (resolved, nothing written)' : ' (--yes resolves these without writing)'}:`);

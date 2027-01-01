@@ -122,6 +122,8 @@ export function createConnection({ endpoint, expectedName, recoverSession }) {
     if (res?.ok) {
       // Health and sessions are separate routes. A healthy process can still
       // refuse session creation, so only an actual successful retry clears it.
+      // A note refused between two polls leaves health unchanged, so say "here" every time.
+      document.dispatchEvent(new CustomEvent("show-and-tell:alive"));
       if (problems.has("sessions")) await recoverSession?.();
       if (problems.has("kv")) await report("kv", await fetch(`${base}/__kv?prefix=show-and-tell-round`).catch(() => null), "note store");
       update();

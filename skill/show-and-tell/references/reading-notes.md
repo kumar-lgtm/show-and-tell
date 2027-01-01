@@ -60,6 +60,7 @@ st feedback <name> apply --sent --src <project dir> --yes    # writes, then reso
   - new text that could break the file: `<`, `>`, `{` or `}` in JSX or HTML, or a quote that could end the string it sits in;
   - a file that isn't page copy: `package.json`, scripts, CI, tool config, dotfiles and server code (API routes, middleware, `*.server.*`, env) are never edited from a note;
   - a change to a URL or email address, or to text that looks like code (a key, selector, inline script). Ask the person you work for; only if they want it, re-run with `--include-code <id>` (comma-separate several ids).
+  - an edit that came over a share link (`from: a share link`). Show its diff to the person you work for; only if they want it, re-run with `--include-shared <id@code>`.
 
   Fix those by hand.
 - **`--yes`:** show them the diff before you run it. It resolves as it writes, so check the page afterwards. If something's wrong, fix it and reply on the note to say so.

@@ -71,7 +71,9 @@ drawer.userData.source = 'src/furniture.js:42'
   local and world hit point, available material, colour and source hints.
   Use `feedback <name> json` for raw coordinates. The canvas selector and
   percentage point remain available for screenshots. Browser checks on the
-  page do not replay a specific 3D pose or verify a mesh edit.
+  page do not replay a specific 3D pose or verify a mesh edit. `check` takes
+  no goals for a note on a 3D object or a projected part, because it can only
+  measure the whole canvas. The reviewer decides.
 - For a reload, use a unique review ID or a unique path of names. Keep
   instance order stable. Ambiguous or unnamed objects use a runtime UUID.
   Their notes remain in Inbox after reload. A hidden or missing target

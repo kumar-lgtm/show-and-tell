@@ -276,3 +276,48 @@ test('CLI: --tunnel without cloudflared explains how to install it or use anothe
   await new Promise((r) => child.on('exit', r));
   rmSync(bin, { recursive: true, force: true });
 });
+
+test('a malformed key cookie is a no, and the share stays up', async () => {
+  const bad = { Cookie: 'agk_key=%' };
+  assert.equal((await get('/', bad)).status, 401);
+  assert.equal((await upgradeVia(bad)).status, 401, 'an upgrade has nothing above it to catch a throw');
+  assert.equal((await authed('/')).status, 200);
+});
+
+test('a note left over the share never names another local port', async () => {
+  const post = (path, body) => authed(`/__show-and-tell/__ag/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  const own = `http://127.0.0.1:${new URL(PX).port}`, { openProject } = await import('../server/agent.js');
+  let n = 0;
+  for (const url of ['http://127.0.0.1:9/admin', 'http://localhost:9/', 'http://x.localhost:9/', 'http://2130706433:9/', 'http://[::1]:9/', 'http://[::ffff:127.0.0.1]:9/', 'http://0.0.0.0:9/']) {
+    const session = await post('sessions', { url: url + `?n=${++n}`, pageKey: 'n' });
+    const note = await post(`sessions/${session.id}/annotations`, { id: `forged-${n}`, comment: 'x', url });
+    const saved = openProject(NAME).get(note.id);
+    assert.equal(new URL(saved.page).origin, own, url); assert.equal(new URL(saved.url).origin, own, url);
+  }
+  // A forwarded port (ssh -L 8080:localhost:<share>) is a page of the share, and public addresses stay as they are.
+  assert.equal((await post('sessions', { url: 'http://localhost:8080/forwarded' })).url, `${own}/forwarded`);
+  assert.equal((await post('sessions', { url: 'https://quick-fox.trycloudflare.com/tunnel' })).url, 'https://quick-fox.trycloudflare.com/tunnel');
+});
+
+test('whatever a visitor writes says so: a note, a change to somebody else\'s, a draft', async () => {
+  const { openProject } = await import('../server/agent.js'), { handle } = await import('../server/store.js'), { kvGet } = await import('../server/kv-store.js');
+  const body = (b) => ({ headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
+  const there = (path, b, method = 'POST') => authed(`/__show-and-tell/${path}`, { method, ...body(b) }).then((r) => r.json());
+  const here = (path, b, method = 'POST') => handle(new Request(`http://x/${path}`, { method, ...body(b) }), NAME, path).then((r) => r.json());
+  const via = (id) => openProject(NAME).get(id).viaShare;
+  const session = await there('__ag/sessions', { url: `${PX}/who` });
+  const edit = { kind: 'edit', comment: '', edit: { from: 'a', to: 'b' } };
+  assert.equal(via((await there(`__ag/sessions/${session.id}/annotations`, { ...edit, id: 'v1', viaShare: false })).id), true, 'and cannot deny it');
+  const mine = await here(`sessions/${session.id}/annotations`, { ...edit, id: 'm1' });
+  assert.equal(via(mine.id), undefined);
+  await there(`__ag/annotations/${mine.id}`, { edit: { to: 'their words' } }, 'PATCH');
+  assert.equal(via(mine.id), true, 'changed over the share');
+  const again = await here(`sessions/${session.id}/annotations`, { ...edit, id: 'm2' });
+  await there(`__ag/sessions/${session.id}/annotations`, { ...edit, id: 'm2', edit: { from: 'a', to: 'theirs' } });
+  assert.equal(via(again.id), true, 'sent again over the share');
+  await here(`sessions/${session.id}/annotations`, { ...edit, id: 'm2' });
+  assert.equal(via(again.id), true, 'and it stays said');
+  await there('__kv', { key: 'show-and-tell-edit_x', value: JSON.stringify({ html: 'theirs', from: 'a' }) });
+  assert.equal(JSON.parse(kvGet(NAME, 'show-and-tell-edit_x').value).viaShare, true, 'a draft any page of the project can send');
+  assert.equal(via((await here(`sessions/${session.id}/annotations`, { ...edit, id: 'm3', viaShare: true })).id), true, 'sent here with their draft');
+});

@@ -454,3 +454,12 @@ test('the store is SHOW_AND_TELL_STORE, else ~/.show-and-tell; other settings re
       { STORE: join(home, 'elsewhere'), runs: 7, tokens: 900, usd: 1.5, TAKEOVER_MS: 150, voice: true });
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
+
+test('a plugin on a host name of its own tells --shot where the project is', async () => {
+  const { acquireReviewServer } = await import('../server/dev-server.js'), { shotPage } = await import('../server/backends.js');
+  const { createServer } = await import('node:net');
+  const port = await new Promise((r) => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
+  const name = `own-host-${process.pid}`, h = await acquireReviewServer({ name, port, origins: ['http://myapp.test:5173'], log: { info() {}, warn() {} } });
+  try { assert.equal(shotPage({ id: 'n', page: 'http://myapp.test:5173/a' }, name), 'http://myapp.test:5173/a'); } finally { await h.release(); }
+  assert.throws(() => shotPage({ id: 'n', page: 'http://myapp.test:5173/a' }, name), /no review server/, 'and the record goes with it');
+});

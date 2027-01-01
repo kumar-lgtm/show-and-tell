@@ -18,6 +18,7 @@ import { cleanReviewer, cleanRoundValue } from './reviewer.js';
 import { noteHints } from './target.js';
 import { interactionLabel } from './interaction.js';
 import { picturesOf } from './pictures.js';
+import { shotPage } from './backends.js';
 import { captureShot, noteSelectors, readShotFile, storeShot, SHOT_KINDS } from './shots.js';
 
 /** Critique severities, worst first (the toolbar orders its panel by these). */
@@ -329,7 +330,7 @@ export function openProject(rawName, { src = process.cwd(), create = false } = {
     const k = kind || (isOpen(a) ? 'before' : 'after');
     if (!SHOT_KINDS.includes(k)) throw new Error(`a shot is ${SHOT_KINDS.join(' or ')}, not "${k}"`);
     if (file) return { ...storeShot(name, id, k, readShotFile(file)), by: 'file' };
-    const r = await captureShot({ url: a.page, viewport: a.viewport, selectors: noteSelectors(a), hints: noteHints(a), src: root, playhead: a.playhead, ...(settleMs != null ? { settleMs } : {}) });
+    const r = await captureShot({ url: shotPage(a, name), viewport: a.viewport, selectors: noteSelectors(a), hints: noteHints(a), src: root, playhead: a.playhead, ...(settleMs != null ? { settleMs } : {}) });
     return { ...storeShot(name, id, k, r.buf), found: r.found, viewport: r.viewport, ...(r.time !== undefined ? { time: r.time } : {}), ...(r.untimed ? { untimed: true } : {}), ...(r.unsettled ? { unsettled: true } : {}), by: 'auto' };
   }
 

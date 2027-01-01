@@ -1292,6 +1292,7 @@ ${keysCSS}
   // Site-wide first: a review round spans the link, and an agent's question
   // about /pricing has to reach a reviewer reading /. Falls back to this page
   // alone against a Worker that predates GET /sessions.
+  const unsaved = a => { const list = native()?.notes.unsaved?.() || []; return idsOf(a).some(id => list.some(u => u.id === id)); };
   let again = false, refreshVersion = 0;
   async function refresh(quiet = false) {
     // Asked again while loading: run once more after, so a change is never dropped.
@@ -1326,7 +1327,7 @@ ${keysCSS}
       if (version !== refreshVersion) return;
       if (!quiet) error = '';
       const known = knownIds(listed());
-      for (const [key, a] of added) if (idsOf(a).some(id => known.has(id)) || Date.now() - a.seen > 15000) added.delete(key);
+      for (const [key, a] of added) if (idsOf(a).some(id => known.has(id)) || (Date.now() - a.seen > 15000 && !unsaved(a))) added.delete(key);
     } catch { if (!quiet) error = 'Feedback could not load. Retry when connected.'; }
     if (version !== refreshVersion) return;
     loading = false; updateButtons(); if (rows.length) resumeJump();
@@ -1748,7 +1749,7 @@ ${keysCSS}
   const answerDrafts=new Map();
   async function goTo(a) {
     const token = ++jump, from = location.href;
-    const destination = jumpPage(a.page, location, project && readConfig().staticPreview === true);
+    const destination = jumpPage(a.page, location, project && readConfig().staticPreview === true, readConfig().localHandoff === false);
     if (!destination) { error = 'That page is on a different address.'; renderMessage(); return; }
     const { url, checkPreview } = destination;
     if (checkPreview) {
@@ -1886,7 +1887,7 @@ ${keysCSS}
           clicked.set(a.id, revision(a));
           const existing = rows.find(row => row.id === a.id);
           if (existing) Object.assign(existing, a);
-          else added.set(a.id, { ...a, seen: Date.now() });
+          else added.set(String(a.clientId || a.id), { ...a, seen: Date.now() });
         }
       };
       if (edits) {
@@ -1899,6 +1900,18 @@ ${keysCSS}
         includeSaved(result);
         if (result.failed || result.count < tweaks) throw new Error('Some tweaks could not be saved. Retry when connected.');
       }
+      // A note whose save failed is still only in this browser. Save it now, or
+      // send nothing: a round that leaves it behind reads as complete.
+      const notes = native()?.notes;
+      if (notes?.waiting) {
+        includeSaved({ saved: (await notes.retry()).filter(Boolean) });
+        const left = () => (notes.unsaved?.() || []).filter(u => !u.refused);
+        for (let i = 0; i < 24 && left().some(u => u.sending); i++) await new Promise(r => setTimeout(r, 200));
+        if (left().some(u => u.here)) throw new Error('A note on this page is not saved yet. Nothing was sent; try again in a moment.');
+      }
+      // What can't go now must not hold the rest back: one the server refused
+      // (too long), or one from a page this tab has no session for.
+      const leftOut = new Set((notes?.unsaved?.() || []).filter(u => u.refused || !u.here).map(u => u.id));
       const reviewer=reviewerName();
       // Snapshot server IDs at Send, after committing drafts. Later notes must
       // not silently join a queued round while its agent is still busy.
@@ -1911,12 +1924,13 @@ ${keysCSS}
         if(!snapshot?.ok)throw new Error('Feedback could not be loaded. Nothing was sent; retry when connected.');
         const all=((await snapshot.json()).sessions||[]).flatMap(s=>(s.annotations||[]).map(a=>({...a,page:s.url})));
         const known=knownIds(all), waiting=[...added.values()].filter(a=>
-          idsOf(a).some(id=>clicked.has(id)) && !idsOf(a).some(id=>known.has(id)));
+          idsOf(a).some(id=>clicked.has(id)) && !idsOf(a).some(id=>known.has(id)||leftOut.has(id)));
         if(!waiting.length)submitted=all.filter(mine).filter(open_).filter(a=>(!connection||!activeProof(a)) &&
           idsOf(a).some(id=>clicked.get(id)===revision(a)));
         else if(i>=24)throw new Error('A note is still saving. Nothing was sent; try again in a moment.');
         else await new Promise(r=>setTimeout(r,200));
       }
+      if (!submitted.length && leftOut.size) throw new Error('This note is not saved yet, so nothing was sent. Open it on its page to try again.');
       if (!submitted.length) throw new Error('No open notes remain. Reopen the inbox to check the latest changes.');
       if(recorder)await recorder.flush(submitted);
       const receipt = await handoff.send({
@@ -1926,6 +1940,7 @@ ${keysCSS}
       });
       // Settings › Clear after copy or send.
       try { gone = sentText(native()?.sent?.(delivered(submitted, receipt, !!connection))); } catch { /* it is delivered: never report that as a failed Send */ }
+      if (leftOut.size) gone += leftOut.size === 1 ? ' One note is not saved yet and was left out.' : ` ${leftOut.size} notes are not saved yet and were left out.`;
       if (connection) {
         const n = receipt.accepted;
         showToast(document.createTextNode((n ? n + (n === 1 ? ' note' : ' notes') + (receipt.paused ? ' queued. Agent paused.' : ' sent to ' + agentName() + '.') : 'No new notes for ' + agentName() + '.') + gone), gone ? 3600 : 2400);

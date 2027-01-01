@@ -45,6 +45,7 @@ export async function localEdit(project, note, { valid = () => true, before } = 
 
 /** The whole request is the structured change: first version, no thread, no words added, nothing filmed or drawn. */
 function isExact(note) {
+  if (note?.viaShare) return false; // no diff is shown here, so never somebody else's words
   if (!note?.id || note.author !== 'reviewer' || !isOpen(note) || revision(note)) return false;
   if (note.nth || note.replies?.length || note.note || note.proof || note.verdict || note.reopenedFrom) return false;
   if (note.media || note.game || note.playhead || note.point || note.box) return false;

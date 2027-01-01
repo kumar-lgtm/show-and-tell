@@ -238,3 +238,153 @@ test('a quote added inside a partly matched string literal is left to a person; 
   assert.equal((await readNote(name, jsx.id)).status, 'resolved');
   assert.equal((await readNote(name, str.id)).status, 'pending');
 });
+
+test('text a data file, front matter, an attribute or Markdown would read as syntax is left to a person', async () => {
+  const cases = {
+    'src/content/blog/post.md': ['---\ntitle: Pricing for teams\n---\n\nBody text\n', 'Pricing for teams', 'Pricing: what teams pay'],
+    'src/locales/en.json': ['{\n  "hero": "Welcome to Acme. Start for free today."\n}\n', 'Start for free', 'Start "free" now'],
+    'src/locales/de.yml': ['hero: Willkommen bei Acme\n', 'Willkommen bei Acme', 'Acme: willkommen #1'],
+    'src/locales/fr.yml': ["hero: 'Bienvenue chez nous'\n", 'Bienvenue chez nous', "Bienvenue à l'atelier"],
+    'src/locales/it.yml': ['hero: Benvenuti da noi\n', 'Benvenuti da noi', '- Benvenuti'],
+    'src/locales/es.yml': ['answer: Claro que siempre\n', 'Claro que siempre', 'no'],
+    'src/locales/pt.toml': ['hero = "Bem-vindo ao nosso site"\n', 'Bem-vindo ao nosso site', 'Bem-vindo "amigo"'],
+    'index.html': ['<html><body><img src="/a.png" alt="Our team photo from Lisbon"></body></html>\n', 'team photo', 'team" onerror="alert(1)'],
+    'content/about.md': ['# About\n\nWe make small boats\n', 'We make small boats', 'We make <img src=x onerror=alert(1)> boats'],
+    'content/link.md': ['# Link\n\nRead our other page\n', 'Read our other page', 'Read [this](javascript:alert(1))'],
+    'src/data/price.json': ['{"price": 1200}\n', '1200', '1,200'],
+    'src/data/price.toml': ['price = 1200\n', '1200', '1200 USD'],
+    'src/data/cut.yml': ['title: Follow @acme today\n', 'Follow @acme today', '@acme today'],
+    'src/data/bool.yml': ['cta: True story\n', 'True story', 'True'],
+    'src/data/gone.yml': ['cta: Plans for everybody\n', 'Plans for everybody', ''],
+    'src/data/list.yml': ['tags: [Pricing plans, Solo]\n', 'Pricing plans', 'Pricing, plans'],
+    'src/data/lines.yml': ['hero: "Hello you.\n  Note: ships on Fridays"\n', 'ships on Fridays', 'ships on "Fridays"'],
+    'bare.html': ['<html><body><img src=/a.png alt=Portrait></body></html>\n', 'Portrait', 'Portrait onerror=alert(1)'],
+    'page.hbs': ['<img alt="{{title}} cover image {{date}}" src="a.png">\n', 'cover image', 'cover" onerror="alert(1)'],
+    'inline.html': ['<html><body><script>var t = "Hello there friends of mine"</script></body></html>\n', 'Hello there friends', 'Hello there"; alert(1); "friends'],
+    'inline2.html': ["<html><body><script>show('Bonjour a tous ici')</script></body></html>\n", 'Bonjour a tous', "Bonjour l'ami"],
+    'src/data/escape.json': ['{"t": "Good evening all"}\n', 'Good evening all', '\\u003cimg src=x onerror=alert(1)\\u003e'],
+    'content/raw.md': ['# Raw\n\n<img alt="Our crew portrait" src=x>\n', 'crew portrait', 'crew" onerror="alert(1)'],
+    'content/bare.md': ['# Bare\n\n<img alt=Landscape src=x>\n', 'Landscape', 'Landscape onerror=alert(1)'],
+    'content/door.md': ['# Door\n\nOpen the door\n', 'Open the door', 'Open {% include secrets.html %}'],
+  };
+  const name = uniqueName('syntax'), dir = src(Object.fromEntries(Object.entries(cases).map(([f, c]) => [f, c[0]])));
+  for (const [, from, to] of Object.values(cases)) await seedEdit(name, { from, to });
+  const r = cli(['feedback', name, 'apply', '--yes', '--src', dir]);
+  assert.match(r.out, /0 applied, 0 already in source, 25 skipped/, r.out);
+  for (const [f, c] of Object.entries(cases)) assert.equal(read(dir, f), c[0], f);
+});
+
+test('ordinary copy still goes into the same files', async () => {
+  const cases = {
+    'src/content/blog/post.md': ['---\ntitle: Pricing for teams\n---\n\nBody text\n', 'Pricing for teams', "Pricing that's fair: 10:30 to 5".replace(': ', ', '), "title: Pricing that's fair, 10:30 to 5"],
+    'src/content/blog/body.md': ['---\ntitle: Body\n---\n\nWe make small boats\n', 'We make small boats', 'Note: we make "small" boats', '\nNote: we make "small" boats\n'],
+    'src/locales/en.json': ['{\n  "hero": "Start for free"\n}\n', 'Start for free', "Start today, it's free: no card", `"hero": "Start today, it's free: no card"`],
+    'src/locales/de.yml': ['hero: "Willkommen bei Acme"\n', 'Willkommen bei Acme', 'Acme: schön, dass du da bist', 'hero: "Acme: schön, dass du da bist"'],
+    'src/locales/fr.yml': ['list:\n  - Bienvenue chez nous\n', 'Bienvenue chez nous', "Bienvenue à l'atelier", "  - Bienvenue à l'atelier"],
+    'page.html': ['<html><body><p>Read the (long) story</p></body></html>\n', 'Read the (long) story', 'Read the (long) "story"', '<p>Read the (long) "story"</p>'],
+    'src/content/team.md': ['+++\ntitle = "Bring your team"\n+++\n\nx\n', 'Bring your team', "Bring your team, it's free", `title = "Bring your team, it's free"`],
+    'src/content/menu.md': ['# Menu\n\nOpen Settings and Billing\n', 'Open Settings and Billing', 'Open Settings > Billing', '\nOpen Settings > Billing\n'],
+    'src/data/rows.csv': ['id,t\n1,"Hello there"\n', 'Hello there', 'Hello, there', '1,"Hello, there"'],
+    'src/data/tags.yml': ['tags: ["Team plans", "Solo"]\n', 'Team plans', 'Group plans, yearly', 'tags: ["Group plans, yearly", "Solo"]'],
+    'src/data/tags2.yml': ['tags: [Big boats, Solo]\n', 'Big boats', 'Small boats', 'tags: [Small boats, Solo]'],
+    'theme.hbs': ['<p>{{#if x}}Please stay here{{/if}}</p>\n', 'Please stay here', "Don't go yet", "{{#if x}}Don't go yet{{/if}}"],
+    'src/data/block.yml': ['body: |\n  We sell big kites\n', 'We sell big kites', "Our promise: we don't sell kites", "  Our promise: we don't sell kites"],
+  };
+  const name = uniqueName('plain'), dir = src(Object.fromEntries(Object.entries(cases).map(([f, c]) => [f, c[0]])));
+  for (const [, from, to] of Object.values(cases)) await seedEdit(name, { from, to });
+  const r = cli(['feedback', name, 'apply', '--yes', '--src', dir]);
+  assert.match(r.out, /13 applied, 0 already in source, 0 skipped/, r.out);
+  for (const [f, c] of Object.entries(cases)) assert.ok(read(dir, f).includes(c[3]), `${f}: ${read(dir, f)}`);
+  JSON.parse(read(dir, 'src/locales/en.json'));
+});
+
+test('only text that is certainly copy is written: code, tags, links and template code wait for a person', async () => {
+  const page = (b) => `<html><body>${b}</body></html>\n`;
+  const code = [
+    ['a.html', page('<script>function a() { b() }\nfunction initA() { c() }</script>'), 'function initA()', 'alert(1);function initA()'],
+    ['b.html', page('<script>if (x) { b() } elseB { c() }</script>'), 'elseB', 'else if (alert(1))'],
+    ['c.html', page('<button onclick="openC()">x</button>'), 'openC()', 'alert(1)'],
+    ['d.hbs', '<script>function a() { b() }\nfunction initD() { c() }</script>\n', 'function initD()', 'alert(1);function initD()'],
+    ['e.hbs', '<button onclick="go({{a}}, sizeE, {{b}})">x</button>\n', 'sizeE', 'alert(1)'],
+    ['f.liquid', '<script>var n = {{ x }} + totalF + {{ y }};</script>\n', 'totalF', 'alert(1)'],
+    ['g.php', '<?php if ($a) { b(); } elseG { c(); } ?>\n', 'elseG', 'else if (system($_GET[0]))'],
+    ['h.ejs', '<% if (a) { b() } elseH { c() } %>\n', 'elseH', 'else if (process.exit())'],
+    ['src/i.js', 'function a() { b() }\nfunction initI() { c() }\n', 'function initI()', 'alert(1);function initI()'],
+    ['src/j.tsx', 'export function A() { return 1 }\nexport function J() { return 2 }\n', 'export function J()', 'alert(1);export function J()'],
+    ['content/k.mdx', 'export function A() { return 1 }\nexport function K() { return 2 }\n\n# Hi\n', 'export function K()', 'alert(1);export function K()'],
+    ['content/l.md', 'See [our team](/about-l) now\n', '/about-l', '/elsewhere'],
+    ['content/m.md', '[our team]: /about-m\n', '/about-m', '/elsewhere'],
+    ['content/n.md', '<button onclick="openN()">x</button>\n', 'openN()', 'alert(1)'],
+    ['content/o.md', '<script>\nstart(countO);\n</script>\n', 'countO', 'alert(1)'],
+    ['content/p.md', '<sectionp class="a">\nalert(1)\n</sectionp>\n', 'sectionp class', 'script class'],
+    ['content/q.md', 'Read about us today\n', 'Read about us', 'Read javascript:alert(1)'],
+    ['content/r.md', '---js\n{ title: run() }\n---\n\nx\n', 'run()', 'alert(1)'],
+    ['src/s.js', "const s = 'Simple words here';\n", 'Simple words here', 'Simple words\\'],
+  ];
+  const copy = [
+    ['t.hbs', '<h1 class="x">{{title}}</h1>\n<p>Tall ships sail</p>\n', 'Tall ships sail', "Tall ships don't sail"],
+    ['u.liquid', '<p>{{ n }} umbrellas in stock</p>\n', 'umbrellas in stock', 'umbrellas (big ones)'],
+    ['v.php', '<?php echo $a; ?>\n<p>Very nice vases</p>\n', 'Very nice vases', 'Very nice "vases"'],
+    ['content/w.mdx', '<Note>Warm winter coats</Note>\n', 'Warm winter coats', 'Warm summer coats'],
+    ['content/x.md', '# X\n\n<p title="Extra rooms">See [this](/x) page</p>\n', 'Extra rooms', "Extra rooms, that's all"],
+    ['y.html', page('<p>Yellow (and blue) yachts</p><img alt=\'Yes we can\' src=a>'), 'Yellow (and blue) yachts', 'Yellow (and "blue") yachts'],
+    ['src/z.tsx', 'export const Z = () => <p>Zebras at the zoo</p>;\n', 'Zebras at the zoo', 'Zebras at "the" zoo'],
+  ];
+  const name = uniqueName('certain'), dir = src(Object.fromEntries([...code, ...copy].map(([f, c]) => [f, c])));
+  for (const [, , from, to] of [...code, ...copy]) await seedEdit(name, { from, to });
+  const r = cli(['feedback', name, 'apply', '--yes', '--src', dir]);
+  for (const [f, c] of code) assert.equal(read(dir, f), c, f);
+  for (const [f, c, from, to] of copy) assert.equal(read(dir, f), c.replace(from, to), f);
+  assert.match(r.out, new RegExp(`${copy.length} applied, 0 already in source, ${code.length} skipped`), r.out);
+});
+
+test('an edit from a share link is shown, and written only when a person names it', async () => {
+  const { handle } = await import('../server/store.js');
+  const name = uniqueName('visitor'), before = { 'a.html': '<html><body><h1>Our old headline</h1><p>Our old subline</p></body></html>\n', 'src/locales/en.json': '{\n  "cta": "Our old button"\n}\n' };
+  const dir = src(before);
+  const post = async (path, body, options) => (await handle(new Request(`http://x/${path}`, { method: 'POST', body: JSON.stringify(body) }), name, path, options)).json();
+  const session = await post('sessions', { url: 'https://quick-fox.trycloudflare.com/' }, { remote: true });
+  const theirs = [];
+  for (const [from, to] of [['Our old headline', 'Their headline'], ['Our old button', 'Their button']])
+    theirs.push((await post(`sessions/${session.id}/annotations`, { id: crypto.randomUUID(), kind: 'edit', comment: '', edit: { from, to } }, { remote: true })).id);
+  await seedEdit(name, { from: 'Our old subline', to: 'My subline' });
+  const dry = cli(['feedback', name, 'apply', '--src', dir]).out;
+  assert.match(dry, /3 to apply/); assert.match(dry, /\+.*Their headline/);
+  const code = (out) => new RegExp(`written only with --include-shared (${theirs[0]}@[0-9a-f]{12})`).exec(out)?.[1];
+  assert.ok(code(dry), dry);
+  const plain = cli(['feedback', name, 'apply', '--yes', '--src', dir]).out;
+  assert.match(plain, /1 applied, 0 already in source, 2 skipped/); assert.match(plain, /held: it came over a share link/);
+  assert.equal(read(dir, 'a.html'), before['a.html'].replace('Our old subline', 'My subline'));
+  assert.equal(read(dir, 'src/locales/en.json'), before['src/locales/en.json']);
+  assert.match(cli(['feedback', name, 'list', '--src', dir]).out, /from: a share link/);
+  const withCode = (c) => cli(['feedback', name, 'apply', '--yes', '--include-shared', c, '--src', dir]).out;
+  assert.match(withCode(theirs[0]), /not the diff that was okayed/, 'an id alone okays nothing');
+  // Changed after the diff was read: the okay was for other words.
+  await handle(new Request(`http://x/annotations/${theirs[0]}`, { method: 'PATCH', body: JSON.stringify({ edit: { to: 'Unseen headline' } }) }), name, `annotations/${theirs[0]}`, { remote: true });
+  assert.match(withCode(code(dry)), /not the diff that was okayed/);
+  assert.doesNotMatch(read(dir, 'a.html'), /Their|Unseen/);
+  assert.match(withCode(code(cli(['feedback', name, 'apply', '--src', dir]).out)), /1 applied, 0 already in source, 1 skipped/);
+  assert.match(read(dir, 'a.html'), /Unseen headline/);
+  assert.equal(read(dir, 'src/locales/en.json'), before['src/locales/en.json'], 'the one nobody named');
+});
+
+test('prices, words after a code span, and the ends of a string', async () => {
+  const code = [
+    ['src/a.js', 'const a = `Welcome back ${user.name} to us`;\n', 'user.name', 'alert(1)'],
+    ['src/b.js', "const b = 'It\\'s bright here now';\n", "s bright here", "s' + alert(1) + 'here"],
+    ['src/c.js', 'el.innerHTML = \'<a class="calm link">Go</a>\';\n', 'calm link', 'calm link" onclick="alert(1)'],
+    ['src/locales/en.json', '{"t": "Read <a href=\'/terms-d\'>our terms</a>"}\n', "href='/terms-d'", "href='/terms-d' onclick='alert(1)'"],
+    ['content/e.md', `<img src="data:image/png;base64,${'A'.repeat(6000)}" alt="Every evening photo">\n`, 'evening photo', 'evening" onerror="alert(1)'],
+  ];
+  const copy = [
+    ['f.html', '<html><body><b>$24</b></body></html>\n', '$24', '$29'],
+    ['src/g.tsx', 'export const G = () => <b>1200</b>;\n', '1200', '1,300'],
+    ['content/h.md', 'Use `<script>` or `Map<string` with care.\n\nHappy hours here\n', 'Happy hours here', 'Happy days here'],
+    ['content/i.md', '```html\n<div class="x\n```\n\nIcy islands await\n', 'Icy islands await', "Icy islands don't wait"],
+  ];
+  const name = uniqueName('ends'), dir = src(Object.fromEntries([...code, ...copy].map(([f, c]) => [f, c])));
+  for (const [, , from, to] of [...code, ...copy]) await seedEdit(name, { from, to });
+  const r = cli(['feedback', name, 'apply', '--yes', '--src', dir]);
+  for (const [f, c] of code) assert.equal(read(dir, f), c, `${f}\n${r.out}`);
+  for (const [f, c, from, to] of copy) assert.equal(read(dir, f), c.replace(from, () => to), `${f}\n${r.out}`);
+});

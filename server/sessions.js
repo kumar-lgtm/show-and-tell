@@ -526,6 +526,20 @@ function belongsToLink(rawUrl, token) {
   }
 }
 
+/**
+ * A page address sent over `share`, as one this machine may open later (`check`,
+ * `--shot`). On the loopback it can only be the share itself, perhaps through a
+ * forwarded port (`ssh -L 8080:…`), so any other port becomes the share's own.
+ */
+function sharedPage(raw, port) {
+  let u;
+  try { u = new URL(raw); } catch { return undefined; }
+  if (!/^https?:$/.test(u.protocol)) return undefined;
+  const host = u.hostname.replace(/\.$/, "");
+  if (port != null && /^(?:localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1?\]|\[::ffff:7f[\da-f]{2}:[\da-f]+\])$|\.localhost$/i.test(host)) { u.protocol = "http:"; u.hostname = "127.0.0.1"; u.port = String(port); }
+  return u.href;
+}
+
 /** What a reviewer can say about a closed note in Check the fix (toolbar/check.js). */
 export const VERDICTS = ["looks-right", "not-yet", "agree"];
 /** Payload fields the verdict route owns; a toolbar re-sync must not drop them. */
@@ -616,7 +630,7 @@ function rememberAction(before, after) {
   setTimeout(()=>latestActions.delete(key),30000).unref?.();
   return {undoToken:key};
 }
-async function route({ request, remote = false, env, site, token, rest, json, apiError, now, onEvent }) {
+async function route({ request, remote = false, port, env, site, token, rest, json, apiError, now, onEvent }) {
   if (!site.reviewEnabled) return apiError("review is not enabled for this project", 404);
 
   const ts = now();
@@ -665,10 +679,11 @@ async function route({ request, remote = false, env, site, token, rest, json, ap
     }
     if (method !== "POST") return apiError("method not allowed", 405);
     const body = objectBody(await request.json().catch(() => ({})));
-    const url = String(body.url ?? "").slice(0, 2048);
+    let url = String(body.url ?? "").slice(0, 2048);
     if (!url) return apiError("url required", 422);
     // The agent reads every session's page from this: it has to be a web URL.
     try { if (!/^https?:$/.test(new URL(url).protocol)) throw 0; } catch { return apiError("url must be an http(s) URL", 422); }
+    if (remote) url = sharedPage(url, port);
     // Refused rather than silently re-homed onto this site: the annotations
     // behind it are real feedback about a DIFFERENT page, and quietly accepting
     // them is how they end up in the wrong owner's queue.
@@ -707,6 +722,10 @@ async function route({ request, remote = false, env, site, token, rest, json, ap
       // Who left it (several reviewers). A short line or nothing; see reviewer.js.
       const reviewer = cleanReviewer(body.reviewer);
       if (reviewer) body.reviewer = reviewer; else delete body.reviewer;
+      // Written by someone the link was given to. `apply` leaves these to a person
+      // (apply.js). A page can say so of a draft it carries, never the opposite.
+      if (remote || body.viaShare === true) body.viaShare = true; else delete body.viaShare;
+      if (remote && body.url !== undefined) { body.url = sharedPage(body.url, port); if (!body.url) delete body.url; }
       // A tweak's fields are rendered into the agent's CLI and MCP text: keep
       // them short strings (or flags), whatever a client sent.
       if (body.tweak !== undefined) body.tweak = cleanTweak(body.tweak);
@@ -779,6 +798,7 @@ async function route({ request, remote = false, env, site, token, rest, json, ap
           // Context is a snapshot at Add. A stale local copy must not put
           // removed steps back, nor attach a different path to this note.
           payload = fitPayload({ ...JSON.parse(payload), reviewContext: prior.reviewContext,
+            ...(prior.viaShare ? { viaShare: true } : {}),
             ...Object.fromEntries(owned.map((k) => [k, prior[k]])) });
           await env.DB.prepare(
             `UPDATE ag_annotations
@@ -1210,7 +1230,7 @@ async function route({ request, remote = false, env, site, token, rest, json, ap
         || ("copy" in body && row.kind === "copy" && body.copy?.to !== prior.copy?.to);
       if (revised) {
         const payload = updatedPayload || parseStored(row.payload, {});
-        if (payload && typeof payload === "object" && !Array.isArray(payload)) { payload.revisedAt = Math.max(replyMs(ts), revision(prior) + 1); updatedPayload = payload; }
+        if (payload && typeof payload === "object" && !Array.isArray(payload)) { payload.revisedAt = Math.max(replyMs(ts), revision(prior) + 1); if (remote || body.viaShare === true) payload.viaShare = true; updatedPayload = payload; }
       }
       if (updatedPayload) { sets.push("payload = ?"); binds.push(fitPayload(updatedPayload)); }
       if (!sets.length) return json(annotationView(row));

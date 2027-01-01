@@ -33,6 +33,15 @@ import { threeObserverScript } from './three-observe.js';
 import { keyGuardScript } from './key-guard.js';
 import { managedLocalTranscriber } from './voice-local.js';
 
+/**
+ * A text-edit draft saved over `share`. The drafts are one shared set, and any page
+ * of the project can send them, so the draft itself has to say where it came from.
+ */
+function fromShare(key, value) {
+  if (!String(key).startsWith('show-and-tell-edit_')) return value;
+  try { const draft = JSON.parse(value); return draft && typeof draft === 'object' && !Array.isArray(draft) ? JSON.stringify({ ...draft, viaShare: true }) : value; } catch { return value; }
+}
+
 /** Built-in local transcription is on unless SHOW_AND_TELL_VOICE says off. */
 const builtInVoice = (env = process.env) => !/^(off|0|false|no)$/i.test(String(env.SHOW_AND_TELL_VOICE ?? ''));
 
@@ -415,7 +424,7 @@ document.head.appendChild(s);
           try { input = JSON.parse(body); } catch {}
           if (!trusted || input?.connection !== liveAgent.id || !Number.isFinite(input.questionTs)) return send(res, 409, { error: 'Reload the connected page to answer.' });
         }
-        const response = await handle(request, name, path.slice(6), { remote });
+        const response = await handle(request, name, path.slice(6), { remote, port: req.socket?.localPort });
         if (onNote && response.ok && req.method === 'POST' && /^\/__ag\/sessions\/[^/]+\/annotations$/.test(path)) onNote(await response.clone().json());
         if (liveAgent && response.ok && body) {
           if (retry) liveAgent.retry(await response.clone().json());
@@ -462,7 +471,7 @@ document.head.appendChild(s);
           try { body = JSON.parse((await readBody(req)).toString() || '{}'); } catch { return send(res, 400, { error: 'body must be JSON: {"key", "value"}' }); }
           const { key, value } = body && typeof body === 'object' ? body : {};
           if (!String(key || '').startsWith(KV_PREFIX)) return send(res, 422, { error: `only ${KV_PREFIX}* keys` });
-          const r = kvSet(name, key, value);
+          const r = kvSet(name, key, remote ? fromShare(key, value) : value);
           return send(res, r.error ? r.status : 200, r);
         }
       }
