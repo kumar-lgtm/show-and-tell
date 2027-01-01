@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { STORE, cleanup, seedNote, uniqueName, cli } from './_seed.mjs';
 import { openProject } from '../server/agent.js';
 import { createChecker, renderVerdict } from '../server/check.js';
-import { webBackend, shotPage } from '../server/backends.js';
+import { onServer, webBackend, shotPage } from '../server/backends.js';
 import { registerServer } from '../server/registry.js';
 import { readGoal, goalProblem } from '../server/intent.js';
 import { handle } from '../server/store.js';
@@ -201,4 +201,13 @@ test('--shot opens the note\'s path on this project\'s own server, not the addre
   for (const path of ['//127.0.0.1:9/admin', '//evil.example/p', '/\\\\evil.example/p'])
     assert.equal(new URL(at('https://quick-fox.trycloudflare.com' + path)).origin, 'http://localhost:4400', path);
   for (const d of drop) d();
+});
+
+test('check goes to a local note\'s own port, and never to one a share visitor wrote', () => {
+  const name = uniqueName('own-port'), at = (note) => onServer({ id: 'n', page: 'http://localhost:5173/a', ...note }, name).note.url;
+  assert.equal(at({ url: 'http://localhost:5199/a?x=1' }), 'http://localhost:5199/a?x=1', 'the dev server moved after the page was first seen');
+  assert.equal(at({ url: 'http://localhost:9/admin', viaShare: true }), 'http://localhost:5173/admin');
+  assert.throws(() => at({ page: 'https://quick-fox.trycloudflare.com/a', url: 'http://localhost:9/admin', viaShare: true }), /came over a share link/);
+  const drop = registerServer({ port: 39000 + process.pid % 1000, name, origin: 'http://localhost:4400', signals: false });
+  assert.equal(at({ url: 'http://localhost:9/admin', viaShare: true }), 'http://localhost:4400/admin'); drop();
 });

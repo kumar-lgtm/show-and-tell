@@ -30,10 +30,11 @@ test('findings from the 0.8.0 review', { skip: !process.env.SHOW_AND_TELL_BROWSE
   t.after(async () => { await browser.close(); for (const c of closers) await c(); cleanup(); });
 
   const site = async (label, { next = false } = {}) => {
-    let app; const state = { refuse: false, tooLong: false };
-    const server = createServer((req, res) => {
+    let app; const state = { refuse: false, tooLong: false, hold: null };
+    const server = createServer(async (req, res) => {
       const path = new URL(req.url, 'http://x').pathname;
       if (path === '/__review/show-and-tell.js') { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(bundle); }
+      if (state.hold && req.method === 'POST' && /\/annotations$/.test(path)) await state.hold;
       if (state.refuse && req.method === 'POST' && /\/annotations$/.test(path)) return req.socket.destroy();
       if (state.tooLong && req.method === 'POST' && /\/annotations$/.test(path)) { req.resume(); res.writeHead(413, { 'Content-Type': 'application/json' }); return res.end('{"error":"too long"}'); }
       if (path.startsWith('/__review/')) return app.handler(req, res, path.slice('/__review'.length));
@@ -79,7 +80,8 @@ test('findings from the 0.8.0 review', { skip: !process.env.SHOW_AND_TELL_BROWSE
     await until(() => p.evaluate(() => __SAT_NATIVE__.notes.unsaved()[0]?.sending === false), 'the save fails');
     await p.locator('[data-review=inbox]').click();
     // By keyboard: the alert about the failed save can lie over the button.
-    const send = () => p.keyboard.press('Control+Enter');
+    // It sends only with focus in the inbox, which a redraw can move.
+    const send = async () => { await p.getByRole('button', { name: /^Send 1$/ }).focus(); await p.keyboard.press('Control+Enter'); };
     await p.getByRole('button', { name: /^Send 1$/ }).waitFor(); await send();
     await p.getByText('A note on this page is not saved yet. Nothing was sent').first().waitFor();
     assert.equal(s.items().length, 0);
@@ -130,6 +132,21 @@ test('findings from the 0.8.0 review', { skip: !process.env.SHOW_AND_TELL_BROWSE
     await p.route('**/list', async (r) => { const a = await r.fetch(); await r.fulfill({ response: a, body: (await a.text()).replace('<ul id="list">', '<ul id="list"><li><p class="name">Zed</p></li>') }); });
     await p.reload(); await ready(p); await p.locator('.sat-shell').click();
     await until(async () => await beside(p, '.name') === 'Bob', 'Bob after a reload');
+    await p.context().close();
+  });
+
+  await t.test('a marker keeps its element while the server is still giving the note an id', async () => {
+    const s = await site('late-id'), p = await s.visit('/list');
+    let release; s.state.hold = new Promise((r) => { release = r; });
+    await comment(p, '#list li:nth-child(2) p', 'call him Robert');
+    await until(() => beside(p, '.name'), 'a marker');
+    await p.evaluate(() => { document.querySelectorAll('.name')[1].textContent = 'Robert'; document.querySelector('#list').insertAdjacentHTML('afterbegin', '<li><p class="name">Zed</p></li>'); });
+    await until(async () => await beside(p, '.name') === 'Robert', 'the reworded row');
+    release();
+    await until(() => s.items().length === 1, 'saved');
+    await until(() => p.evaluate(() => __SAT_NATIVE__.notes.list().every((n) => !n.unsent)), 'known by its new id');
+    await p.evaluate(() => document.dispatchEvent(new CustomEvent('show-and-tell:annotations-refresh'))); await p.waitForTimeout(400);
+    assert.equal(await beside(p, '.name'), 'Robert');
     await p.context().close();
   });
 
@@ -220,6 +237,11 @@ test('findings from the 0.8.0 review', { skip: !process.env.SHOW_AND_TELL_BROWSE
     await p.evaluate(() => window.__SAT_EDIT__.commit());
     await until(() => s.items().some((n) => n.edit?.to === 'Their words and mine'), 'sent again');
     assert.equal(s.items().find((n) => n.edit?.to === 'Their words and mine').viaShare, true);
+    // Typed back to the original, which ends the draft, and then brought back by undo.
+    const type = (html) => p.evaluate((h) => { const n = document.querySelector('#cta'); n.innerHTML = h; n.dispatchEvent(new InputEvent('input', { bubbles: true })); }, html);
+    const draft = () => p.evaluate(() => { const k = Object.keys(localStorage).find((x) => x.startsWith('show-and-tell-edit_')); return k ? JSON.parse(localStorage.getItem(k)) : null; });
+    await type('Start free trial'); await until(async () => !await draft(), 'no draft');
+    await type('Their words and mine'); assert.equal((await until(draft, 'the draft again')).viaShare, true);
     await p.context().close();
   });
 

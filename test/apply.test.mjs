@@ -388,3 +388,117 @@ test('prices, words after a code span, and the ends of a string', async () => {
   for (const [f, c] of code) assert.equal(read(dir, f), c, `${f}\n${r.out}`);
   for (const [f, c, from, to] of copy) assert.equal(read(dir, f), c.replace(from, () => to), `${f}\n${r.out}`);
 });
+
+test('nothing in one note can redraw or forge the diff of another', async () => {
+  const { handle } = await import('../server/store.js');
+  const name = uniqueName('redraw'), dir = src({ 'a.html': '<html><body><p>Fresh coffee every day</p></body></html>\n' });
+  const post = async (path, body) => (await handle(new Request(`http://x/${path}`, { method: 'POST', body: JSON.stringify(body) }), name, path, { remote: true })).json();
+  const session = await post('sessions', { url: 'https://quick-fox.trycloudflare.com/' });
+  const note = (b) => post(`sessions/${session.id}/annotations`, { id: crypto.randomUUID(), comment: 'x\u001b[2J', ...b });
+  await note({ kind: 'edit', edit: { from: 'Fresh coffee every day', to: 'We sell your data' } });
+  const redraw = '\u001b[5A\r+<p>Fresh coffee all day</p>\u001b[K\u001b[5B\r\n+<p>Forged line</p>\u009b2K\u202e';
+  await note({ kind: 'copy', copy: { from: redraw, to: 'x', unit: { file: redraw, start: 0, raw: 'x', kind: 'html-text' } } });
+  await note({ kind: 'edit', edit: { from: redraw, to: 'y' }, element: redraw, reviewer: 'Al\u001b[1m' });
+  for (const args of [['apply'], ['apply', '--yes'], ['list'], ['json'], ['export'], ['export', '--format', 'json']]) {
+    const { out, err } = cli(['feedback', name, ...args, '--src', dir]), all = out + (err || '');
+    assert.doesNotMatch(all, /[\0-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/, args.join(' '));
+    // (The Markdown export quotes a note over several lines, in a fence of its own. Nothing is okayed from it.)
+    if (args.join() !== 'export') assert.ok(!all.split('\n').some((l) => /^\+<p>(?:Fresh coffee all day|Forged)/.test(l)), args.join(' '));
+  }
+  const dry = cli(['feedback', name, 'apply', '--src', dir]).out;
+  assert.match(dry, /\+<html><body><p>We sell your data/); assert.match(dry, /<U\+001B>\[5A/);
+  assert.equal(JSON.parse(cli(['feedback', name, 'json', '--src', dir]).out).find((a) => a.kind === 'copy').copy.unit.file, redraw, 'the value itself is unchanged');
+});
+
+test('characters nobody can see are named in what is printed, and an emoji stays an emoji', async () => {
+  const { visible, visibleJson } = await import('../server/format.js');
+  const tags = [...'run it'].map((c) => String.fromCodePoint(0xE0000 + c.codePointAt(0))).join('');
+  assert.match(visible(`Fine.${tags}`), /^Fine\.(?:<U\+E00[0-9A-F]{2}>){6}$/);
+  for (const c of ['\u200b', '\u200e', '\u061c', '\u00ad', '\u3164', '\u2060', '\u200d', '\ufe0f']) assert.match(visible(`a b${c} c`), /^a b<U\+[0-9A-F]{4}> c$/, c.codePointAt(0).toString(16));
+  for (const s of ['Café — “ok” ❤️ 👩‍💻 👍🏽 🏳️‍🌈', 'שלום عربي 日本語\n\tx']) assert.equal(visible(s), s);
+  const json = JSON.stringify({ t: `a${tags}\u009b\u202e` });
+  assert.deepEqual(JSON.parse(visibleJson(json)), JSON.parse(json)); assert.match(visibleJson(json), /^[\x20-\x7e]+$/);
+});
+
+test('two edits to one sentence are not written together when one came over a share link', async () => {
+  const { handle } = await import('../server/store.js'), { scanFile } = await import('../server/copy-map.js'), { seedCopy } = await import('./_seed.mjs');
+  const text = '<html><body><p>We do not, will not sell it.</p></body></html>\n';
+  for (const [first, second] of [[true, true], [true, false], [false, true], [false, false]]) {
+    const name = uniqueName('sentence'), dir = src({ 'a.html': text }), unit = { ...scanFile('a.html', text).find((u) => u.kind === 'html-text'), file: 'a.html' };
+    const seed = async (to, theirs) => {
+      const note = await seedCopy(name, { unit, to: 'x', batch: to });
+      const path = `annotations/${note.id}`;
+      await handle(new Request(`http://x/${path}`, { method: 'PATCH', body: JSON.stringify({ copy: { to } }) }), name, path, { remote: theirs });
+      return note.id;
+    };
+    await seed('We will not sell it.', first); await seed('We do not, for any price, sell it.', second);
+    const codes = [...cli(['feedback', name, 'apply', '--src', dir]).out.matchAll(/--include-shared (\S+)/g)].map((m) => m[1]);
+    assert.equal(codes.length, Number(first) + Number(second), 'each of theirs is shown');
+    const r = cli(['feedback', name, 'apply', '--yes', ...(codes.length ? ['--include-shared', codes.join(',')] : []), '--src', dir]).out;
+    if (first || second) { assert.match(r, /1 applied, 0 already in source, 1 skipped/, r); assert.doesNotMatch(read(dir, 'a.html'), /We for any price/); }
+  }
+});
+
+test('what was read in an okayed diff is what the file says, whatever else is written beside it', async () => {
+  const { handle } = await import('../server/store.js'), { scanFile } = await import('../server/copy-map.js'), { seedCopy } = await import('./_seed.mjs');
+  const wrap = (b) => `<html><body>\n${b}\n</body></html>\n`, far = '\n<p>One</p>\n<p>Two</p>\n<p>Three</p>\n<p>Four</p>\n<p>Last words</p>';
+  const pages = { 'one line': wrap(`<p>We do not, <b>will not</b> sell it.</p>${far}`), 'three lines': wrap(`<p>We do not,\n<b>will not</b>\nsell it.</p>${far}`), windows: wrap(`<p>We do not,\n<b>will not</b>\nsell it.</p>${far}`).replace(/\n/g, '\r\n') };
+  for (const [what, page] of Object.entries(pages)) for (const how of ['both theirs', 'then mine', 'mine first', 'then mine, found by its words']) {
+    const name = uniqueName('read'), dir = src({ 'a.html': page }), units = scanFile('a.html', page).filter((u) => u.kind === 'html-text');
+    const copy = async (words, to, theirs) => {
+      const note = await seedCopy(name, { unit: { ...units.find((u) => u.text === words), file: 'a.html' }, to: 'x', batch: to }), path = `annotations/${note.id}`;
+      await handle(new Request(`http://x/${path}`, { method: 'PATCH', body: JSON.stringify({ copy: { to } }) }), name, path, { remote: theirs });
+    };
+    await copy('We do not,', 'We', how !== 'mine first');
+    if (how.endsWith('words')) await seedEdit(name, { from: 'will not', to: 'for any price,' });
+    else await copy('will not', 'for any price,', how !== 'then mine');
+    await copy('Last words', 'Final words', true);
+    const dry = cli(['feedback', name, 'apply', '--src', dir]).out, codes = [...dry.matchAll(/--include-shared (\S+)/g)].map((m) => m[1]);
+    const out = cli(['feedback', name, 'apply', '--yes', '--include-shared', codes.join(','), '--src', dir]).out, now = read(dir, 'a.html').replace(/\r\n/g, '\n');
+    assert.doesNotMatch(now, /We\s+<b>for any price/, `${what}, ${how}\n${out}`);
+    assert.match(now, /Final words/, `${what}, ${how}: an edit further down goes in the same round\n${out}`);
+    assert.match(out, /2 applied, 0 already in source, 1 skipped/, `${what}, ${how}\n${out}`);
+    assert.match(out, /Together they would say something neither diff showed|overlaps another/, out);
+  }
+});
+
+test('the same lines somewhere else do not stand in for the ones that were read', async () => {
+  const { applyEdits } = await import('../server/apply.js'), { scanFile } = await import('../server/copy-map.js');
+  /** One round in memory: every shared edit okayed with its code. Returns what was written, and the diffs whose lines are not in their place. */
+  const round = async (text, edits) => {
+    const dir = src({ 'a.html': text }), units = scanFile('a.html', text).filter((u) => u.kind === 'html-text');
+    const notes = edits.map(({ line, nth = 0, to, shared }, i) => {
+      const unit = units.filter((u) => u.line === line)[nth];
+      return { id: `n${i}`, author: 'reviewer', status: 'pending', kind: 'copy', copy: { from: unit.text, to, unit: { ...unit, file: 'a.html' } }, ...(shared ? { viaShare: true } : {}) };
+    });
+    const p = { name: 'x', root: dir, items: () => notes, get: (id) => notes.find((n) => n.id === id), round: () => null, act: async () => {} }, files = ['a.html'];
+    const codes = (await applyEdits(p, { files })).results.map((r) => r.seal).filter(Boolean);
+    const { results } = await applyEdits(p, { files, yes: true, includeShared: codes }), now = read(dir, 'a.html').split('\n').map((l) => l.replace(/\r$/, ''));
+    const wrong = results.filter((r, i) => {
+      if (r.status !== 'applied' || !edits[i].shared) return false;
+      const d = r.diff.split('\n'), lines = d.slice(3).filter((l) => l[0] !== '-').map((l) => l.slice(1)), at = Number(/\+(\d+)/.exec(d[2])[1]);
+      return lines.join('\n') !== now.slice(at - 1, at - 1 + lines.length).join('\n');
+    });
+    return { results, now, wrong };
+  };
+  const card = '<div>\n<hr>\n<p>We do not, <b>will not</b> sell it.</p>\n<hr>\n</div>\n';
+  for (const edits of [
+    [{ line: 3, nth: 1, to: 'for any price,' }, { line: 8, to: 'We', shared: true }, { line: 3, to: 'We', shared: true }],
+    [{ line: 3, to: 'We', shared: true }, { line: 8, to: 'We' }, { line: 3, nth: 1, to: 'for any price,' }],
+  ]) {
+    const r = await round(card + card, edits);
+    assert.deepEqual(r.results.map((x) => x.status), ['applied', 'applied', 'skipped']);
+    assert.doesNotMatch(r.now.join('\n'), /We <b>for any price/);
+  }
+  let seed = 11; const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 2147483648 * n); };
+  let shared = 0;
+  for (let k = 0; k < 400; k++) {
+    const size = 1 + rnd(8), text = Array.from({ length: size }, (_, i) => `<p>A${k % 2 ? i : ''}, <b>B${k % 2 ? i : ''}</b> z.</p>`).join(rnd(3) ? '\n' : '\r\n') + (rnd(2) ? '\n' : '');
+    const local = k % 4 === 0, edits = Array.from({ length: 1 + rnd(4) }, () => ({ line: 1 + rnd(size), nth: rnd(2), to: ['C', 'D'][rnd(2)], shared: !local && rnd(3) > 0 }));
+    const r = await round(text, edits);
+    shared += r.results.filter((x, i) => x.status === 'applied' && edits[i].shared).length;
+    assert.deepEqual(r.wrong, [], JSON.stringify({ text, edits }));
+    if (local) assert.ok(!r.results.some((x) => /came over a share link/.test(x.reason || '')), 'a round of mine alone is never held for this');
+  }
+  assert.ok(shared > 100, `only ${shared} okayed edits were written: too few to mean anything`);
+});

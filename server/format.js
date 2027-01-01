@@ -54,8 +54,22 @@ export function fenceValue(value) {
   return String(value ?? "")
     .replace(/\r\n?/g, "\n")
     .replace(/[\n\u0085\u2028\u2029]/g, " ⏎ ")
-    .replace(/\t/g, "  ");
+    .replace(/\t/g, "  ")
+    .replace(UNSEEN, named);
 }
+
+// Characters a terminal acts on, draws text out of order with, or doesn't draw at
+// all: escape codes (C0 and C1), a carriage return, direction marks, zero-width and
+// tag characters. Line breaks and tabs are left, and so are the joiners inside an emoji.
+const UNSEEN = /[\0-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]|(?<!\p{Emoji})\uFE0F|(?<![\p{Extended_Pictographic}\p{Emoji_Modifier}]\uFE0F?)\u200D|(?![\uFE0F\u200D])\p{Default_Ignorable_Code_Point}/gu;
+const hex = (n) => n.toString(16).toUpperCase().padStart(4, "0");
+const named = (c) => `<U+${hex(c.codePointAt(0))}>`;
+/** Text for a terminal, with those characters written out: what is on screen is what was printed. */
+export const visible = (text) => String(text).replace(UNSEEN, named);
+/** For a document (`export`), which holds joiners of its own to keep an @name from notifying anybody: only what a terminal acts on. */
+export const printable = (text) => String(text).replace(/[\0-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, named);
+/** The same for JSON, as escapes, so the values stay exactly as they were. */
+export const visibleJson = (json) => json.replace(UNSEEN, (c) => [...Array(c.length).keys()].map((i) => `\\u${hex(c.charCodeAt(i))}`).join(""));
 
 const px = (n) => `${Math.round(n)}px`;
 const size = (r) => `${Math.round(r.width)}×${Math.round(r.height)}`;

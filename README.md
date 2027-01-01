@@ -15,12 +15,11 @@ https://github.com/user-attachments/assets/0d701b98-2316-4212-ab39-d03d41027506
 
 [Watch on the web](https://www.braveenkumar.com/?project=show-and-tell#sandbox) · The demo uses the CLI and a local script to apply the changes between shots.
 
-**New in 0.8.1** · A security fix for anyone who uses `share`, and a round of
-repairs. `feedback apply --yes` no longer writes a text edit that came over a
-share link until you have read its diff and passed on
+**New in 0.8.2** · **If you use `share`, update from 0.8.1 or earlier.** A text
+edit from a share link is written only after you have read its diff and passed on
 [the code shown with it](docs/agent-reference.md#apply-what-it-writes-and-skips).
-Send saves or names a note that failed to save, markers stay on their own row,
-and the closed toolbar leaves the page's size and speed alone.
+What you read is now what ends up in the file, hidden characters are shown, and a
+visitor's note can't choose the address `check` opens.
 
 **Quick comments and 3D** · Hold **C** from the closed toolbar and click to leave one
 comment. Release C and finish the note to give the project its controls back.

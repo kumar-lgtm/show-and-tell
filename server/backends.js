@@ -22,14 +22,19 @@ function moveTo(origin, url) {
   return to.href;
 }
 
+function pageOrigin(note) {
+  if (isLocal(note.page)) return new URL(note.page).origin;
+  throw new Error(`${note.id} came over a share link, and no review server for this project is running to check it on. Start one first.`);
+}
+
 /** The note with its page on the dev server that is running now, which can be on another port than when it was left. */
-function onServer(note, name) {
+export function onServer(note, name) {
   const url = new URL(note.url || note.page);
   if (!isLocal(url)) throw new Error(`${note.id} was left on ${url.host}. A check loads the page here, so it needs a note from the local dev server.`);
   const running = listServers().find((s) => s.name === name && s.kind !== 'share' && isLocal(s.origin))?.origin;
-  // Its own url, as its page can be from before the dev server changed ports. One
-  // sent over `share` was held to the share's own port when it came in (sessions.js).
-  const origin = running || url.origin, here = moveTo(origin, url);
+  // Its own url, as its page can be from before the dev server changed ports. A share
+  // visitor's never says where to go: only its page does, which the server checked.
+  const origin = running || (note.viaShare ? pageOrigin(note) : url.origin), here = moveTo(origin, url);
   return { origin, note: { ...note, url: here, page: here } };
 }
 

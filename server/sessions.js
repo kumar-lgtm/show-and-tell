@@ -1038,6 +1038,8 @@ async function route({ request, remote = false, port, env, site, token, rest, js
           const viewport = hint.viewport && typeof hint.viewport === "object"
             ? { width: num(hint.viewport.width), height: num(hint.viewport.height), name: String(hint.viewport.name ?? "").slice(0, 16) || undefined }
             : undefined;
+          const sentFrom = typeof hint.url === "string" ? hint.url.slice(0, 2048) : undefined;
+          const where = remote ? sharedPage(sentFrom, port) : sentFrom;
           const id = randomId("ann");
           record.noteId = id;
           const notePayload = {
@@ -1047,7 +1049,8 @@ async function route({ request, remote = false, port, env, site, token, rest, js
             ...(num(hint.y) !== undefined ? { y: num(hint.y) } : {}),
             ...(hint.isFixed === true ? { isFixed: true } : {}),
             ...(viewport?.width ? { viewport } : {}),
-            ...(typeof hint.url === "string" ? { url: hint.url.slice(0, 2048) } : {}),
+            ...(where ? { url: where } : {}),
+            ...(remote ? { viaShare: true } : {}),
             ...(reviewer ? { reviewer } : {}),
           };
           statements.push(env.DB.prepare(

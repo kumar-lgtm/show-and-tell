@@ -167,3 +167,19 @@ test('a measured finding the reviewer fixed reads as measured, with its number a
   assert.match(headline, /^MEASURED — Start free trial is 39px tall/);
   assert.ok(rows.some(([k, v]) => k === 'measured' && /39px tall · Touch targets: 44 × 44px at 390, 820px/.test(v)));
 });
+
+test('Fix it pressed by a share visitor names no other local address, and says who pressed it', async () => {
+  const { handle } = await import('../server/store.js'), { createAgentAnnotations } = await import('../server/sessions.js'), { database } = await import('../server/store.js'), { openProject } = await import('../server/agent.js');
+  const name = uniqueName('fix-share');
+  const fix = async (url, options) => {
+    const made = await createAgentAnnotations(database(name), { siteId: name, url: 'http://localhost:5173/a', items: [{ selector: 'h1', comment: 'Too small' }], ts: Date.now() / 1000 });
+    const path = `annotations/${made.annotations[0].id}/decision`;
+    const r = await (await handle(new Request(`http://x/${path}`, { method: 'POST', body: JSON.stringify({ decision: 'fix', note: { url } }) }), name, path, options)).json();
+    return openProject(name).get(r.fixNote.id);
+  };
+  const theirs = await fix('http://localhost:9/admin/restart?now=1', { remote: true, port: 55940 });
+  assert.equal(new URL(theirs.url).origin, 'http://127.0.0.1:55940'); assert.equal(theirs.viaShare, true);
+  assert.equal((await fix('javascript:alert(1)', { remote: true, port: 55940 })).url, undefined);
+  const mine = await fix('http://localhost:5199/a');
+  assert.equal(mine.url, 'http://localhost:5199/a'); assert.equal(mine.viaShare, undefined);
+});

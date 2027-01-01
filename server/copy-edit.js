@@ -22,6 +22,7 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { sourceFiles } from './apply.js';
 import { scanFile } from './copy-map.js';
+import { CONTROL } from './syntax.js';
 
 const collapseWs = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 
@@ -228,8 +229,10 @@ export function splitByParts(unit, to) {
  * @returns {{splices: Array<{start, end, text}>} | {error}}  splices relative to unit start
  */
 export function planUnitEdit(unit, to) {
-  to = String(to ?? '');
-  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(to)) return { error: 'the new text has control characters' };
+  // A lone carriage return lets a terminal draw one line of a diff over another.
+  // One before a line break is how Windows ends a line, and stays.
+  to = String(to ?? '').replace(/\r(?!\n)/g, '\n');
+  if (CONTROL.test(to)) return { error: 'the new text has control characters' };
   const pieces = splitByParts(unit, to);
   if (pieces.error) return pieces;
   // Static gaps around expressions, in order (an empty gap is a zero-width part).

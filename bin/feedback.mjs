@@ -46,6 +46,7 @@ import { knownIdentity, isClaimed } from '../server/review-identity.js';
 import { createChecker, renderVerdict, renderRecord } from '../server/check.js';
 import { provider } from '../server/providers.js';
 import { applyEdits, renderApply } from '../server/apply.js';
+import { printable, visible, visibleJson } from '../server/format.js';
 import { exportMarkdown, exportJson, githubIssue, githubPrReview } from '../server/export.js';
 
 const USAGE = [
@@ -65,6 +66,10 @@ const USAGE = [
 const COMMANDS = new Set(['list', 'json', 'wait', 'resolve', 'dismiss', 'reply', 'acknowledge', 'shot', 'check', 'annotate', 'clear-critique', 'apply', 'export']);
 
 const usage = (why) => new UsageError(why ? `${why}\n${USAGE}` : USAGE);
+// Notes hold whatever a visitor of a share typed. Everything this command prints goes
+// through here, so no note can move the cursor and redraw a diff somebody is reading.
+for (const to of ['log', 'error']) { const print = console[to].bind(console); console[to] = (...a) => print(...a.map((v) => (typeof v === 'string' ? visible(v) : v))); }
+
 if (process.argv.slice(2).some((a) => a === '--help' || a === '-h')) { console.log(USAGE); process.exit(0); }
 
 // Switches never take a value, so `--yes abc` keeps abc as a positional.
@@ -109,7 +114,7 @@ try {
   if (cmd === 'list' || cmd === 'json') {
     // --agent: your own critique notes, with what the reviewer said back.
     const list = args.agent ? p.critique(filter) : p.read(filter);
-    if (cmd === 'json') console.log(JSON.stringify(list, null, 2));
+    if (cmd === 'json') console.log(visibleJson(JSON.stringify(list, null, 2)));
     else if (args.agent && !list.length) console.log(`No ${filter.all ? '' : 'open '}critique notes on "${p.name}".`);
     else console.log(p.render(list, filter));
     process.exit(0);
@@ -243,10 +248,10 @@ try {
     if (format !== 'md' && format !== 'json') throw new Error(`--format must be md or json, got "${format === true ? '' : format}".`);
     const list = p.items(filter);
     const opts = { ...filter, repo: args.repo, label: args.label, title: typeof args.title === 'string' ? args.title : undefined, yes: !!args.yes };
-    if (args.pr !== undefined) console.log(githubPrReview(p, list, { ...opts, pr: args.pr }));
-    else if (args.github) console.log(githubIssue(p, list, opts));
-    else if (format === 'json') console.log(exportJson(p, list));
-    else process.stdout.write(exportMarkdown(p, list, filter));
+    if (args.pr !== undefined) process.stdout.write(printable(githubPrReview(p, list, { ...opts, pr: args.pr })) + '\n');
+    else if (args.github) process.stdout.write(printable(githubIssue(p, list, opts)) + '\n');
+    else if (format === 'json') console.log(visibleJson(exportJson(p, list)));
+    else process.stdout.write(printable(exportMarkdown(p, list, filter)));
     process.exit(0);
   }
 } catch (e) {

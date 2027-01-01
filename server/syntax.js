@@ -12,7 +12,7 @@ const MARKUP = new Set(['.html', '.htm', '.hbs', '.handlebars', '.mdx', '.xml', 
 const SCRIPT = new Set(['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.mts', '.cts', '.vue', '.svelte', '.astro']);
 const ENDS = 'could end the value it sits in';
 // Direction marks too: they make a diff read as something it is not.
-const CONTROL = /[\0-\x08\x0b\x0c\x0e-\x1f\x7f\u0085\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
+export const CONTROL = /[\0-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]/;
 
 /** The YAML or TOML block a page starts with, as [end offset, kind]; null when there is none. */
 function frontMatter(content) {

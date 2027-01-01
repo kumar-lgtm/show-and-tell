@@ -255,3 +255,17 @@ test('a string inside an inline <script> cannot close the script', () => {
   assert.equal(u.inScript, true);
   assert.equal(edit(u, 'Hello </script><script>alert(1)</script>'), 'Hello <\\/script><script>alert(1)<\\/script>');
 });
+
+test('new text can\'t redraw the diff somebody reads before it is written', async () => {
+  const { planUnitEdit: plan } = await import('../server/copy-edit.js'), { diffCode, unifiedDiff } = await import('../server/apply.js');
+  const unit = { kind: 'template', quote: '`', raw: 'Fresh tea all day' };
+  for (const c of ['\u202e', '\u2066', '\u2028', '\u0085', '\u009b2K', '\u007f', '\u001b[2K']) assert.match(plan(unit, `Fresh${c} tea`).error || '', /control characters/, JSON.stringify(c));
+  const written = (to) => { const r = plan(unit, to); assert.ok(!r.error, r.error); return r.splices.map((s) => s.text).join(''); };
+  assert.doesNotMatch(written('We spy on you\r+const t = `Fresh coffee`'), /\r/);
+  // Windows line ends are only line ends: one changed word is the whole change.
+  const windows = plan({ kind: 'template', quote: '`', raw: 'One\r\nTwo\r\nThree' }, 'One\r\nTwo\r\nFour');
+  assert.equal(windows.splices.length, 1); assert.ok(windows.splices[0].start >= 10, JSON.stringify(windows.splices));
+  // The same change on another line is another diff.
+  const file = '<b>Free</b>\n<i>Pick</i>\n<b>Team</b>\n<i>Pick</i>\n', change = (at) => unifiedDiff('a.html', file, file.slice(0, at) + 'Take' + file.slice(at + 4), at, at + 4, at + 4);
+  assert.notEqual(diffCode(change(file.indexOf('Pick'))), diffCode(change(file.lastIndexOf('Pick'))));
+});

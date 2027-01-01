@@ -19,6 +19,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, renameSync, statSync, lstatSync, readdirSync, realpathSync, chmodSync, rmSync, openSync, fstatSync, closeSync, constants as fsConstants } from 'node:fs';
 import { join, relative, resolve, sep, basename, dirname, extname } from 'node:path';
 import { inRound } from './round.js';
+import { fenceValue, visible } from './format.js';
 import { IGNORE_GLOBS, isOpen } from './agent.js';
 import { narrowCandidates } from './narrow-edit.js';
 import { planUnitEdit, applySplices, relocate, freshPlan, currentUnit } from './copy-edit.js';
@@ -418,8 +419,12 @@ export async function applyEdits(p, { ids = [], sent = false, yes = false, inclu
       Object.assign(r, yes ? { status: 'skipped', reason: hold } : { status: 'apply' }, { file: rel, line });
       continue;
     }
+    const changed = lineOf(f.content, sp.start), grown = breaks(next) - breaks(f.content), undone = undoesRead(f, next, changed, grown);
+    if (undone) { Object.assign(r, { status: 'skipped', file: rel, line, reason: TOGETHER(undone) }); continue; }
     delete r.seal;
     f.content = next;
+    shift(f, changed, grown);
+    if (a.viaShare) remember(f, a.id, r.diff);
     scanned.delete(rel); // the spans moved: the next note in this file reads it afresh
     Object.assign(r, { status: 'apply', file: rel, line });
   }
@@ -453,11 +458,22 @@ export async function applyEdits(p, { ids = [], sent = false, yes = false, inclu
 // somebody else's words are written only after a person has read the diff.
 const SHARE_HELD = 'held: it came over a share link. Read its diff (the same command without --yes), check it with the person you work for, then re-run with the --include-shared code it shows';
 const SHARE_CHANGED = 'held: this is not the diff that was okayed. The note or the file has changed since, or the code is missing. Read it again without --yes';
-/** A diff as a short code: the file and the lines taken out and put in, so an okay can't cover words nobody read. */
-const diffCode = (diff) => {
-  const [from, , , ...lines] = diff.split('\n');
-  return createHash('sha256').update([from, ...lines.filter((l) => l[0] !== ' ')].join('\n')).digest('hex').slice(0, 12);
-};
+const TOGETHER = (id) => `changes lines beside another edit in this round (${id}), and one of the two came over a share link. Together they would say something neither diff showed. Apply that one first, then read this one again`;
+/** The lines a diff says will be in the file: what is added, and what is around it. */
+const shownBy = (diff) => diff.split('\n').slice(3).filter((l) => l[0] !== '-').map((l) => l.slice(1)).join('\n');
+const breaks = (s) => s.split('\n').length - 1;
+/** Are these lines at this place (1-based) in the file? */
+const linesAt = (content, line, lines) => content.split('\n').slice(line - 1, line + breaks(lines)).map((l) => l.replace(/\r$/, '')).join('\n') === lines;
+const placeOf = (diff) => Number(/^@@ -\d+,\d+ \+(\d+)/m.exec(diff)[1]);
+// The promise of an okay: the lines that were read are the lines that end up in the
+// file, in that place: the same lines somewhere else are not them. So a later edit that
+// would change any of them waits, whoever wrote it. `from` is the line an edit starts on
+// and `grown` the lines it adds, which move what was read below it.
+const remember = (f, id, diff, moved = 0) => { (f.read ||= []).push({ id, lines: shownBy(diff), line: placeOf(diff) + moved }); };
+const undoesRead = (f, next, from, grown) => (f.read || []).find((r) => !linesAt(next, r.line + (r.line > from ? grown : 0), r.lines))?.id || '';
+const shift = (f, from, grown) => { for (const r of f.read || []) if (r.line > from) r.line += grown; };
+/** A diff as a short code, place and context included: an okay covers what was read, where it was read. */
+export const diffCode = (diff) => createHash('sha256').update(diff).digest('hex').slice(0, 12);
 const CODE_HELD = 'held: it changes a URL, an email address or text that looks like code (a key, selector or logic). Check it with the person you work for; if they want it, re-run with --include-code <this id>';
 // A URL, a bare domain with a path, or an email address: where a note could point people or data elsewhere.
 const LINKISH = /(https?:\/\/|www\.)|[\w.+-]+@[\w-]+\.[a-z]{2,}|\b[a-z0-9-]+\.[a-z]{2,}\//i;
@@ -523,7 +539,17 @@ function planCopyEdits(notes, { files, textOf, allowCode = new Set(), shareHold,
     const delta = after.length - f.original.length;
     Object.assign(r, { status: 'apply', file: rel, line: lineOf(f.original, loc.at), diff: unifiedDiff(rel, f.original, after, start, end, end + delta) });
     const hold = a.viaShare && shareHold(a, r);
-    if (!hold) { delete r.seal; byFile.set(rel, [...taken, ...abs]); } else if (yes) Object.assign(r, { status: 'skipped', reason: hold });
+    if (hold) { if (yes) Object.assign(r, { status: 'skipped', reason: hold }); continue; }
+    // Every diff here is shown against the file as it was. With the others written too, does it still say that?
+    const all = [...taken, ...abs], next = applySplices(f.original, 0, all);
+    const moved = taken.filter((t) => t.end <= start).reduce((n, t) => n + breaks(t.text) - breaks(f.original.slice(t.start, t.end)), 0);
+    const from = lineOf(f.original, start) + moved, grown = breaks(after) - breaks(f.original);
+    const undone = undoesRead(f, next, from, grown) || (a.viaShare && !linesAt(next, placeOf(r.diff) + moved, shownBy(r.diff)) && taken.at(-1)?.id);
+    if (undone) { delete r.diff; delete r.seal; skip(TOGETHER(undone)); continue; }
+    delete r.seal;
+    byFile.set(rel, all);
+    shift(f, from, grown);
+    if (a.viaShare) remember(f, a.id, r.diff, moved);
   }
   for (const [rel, splices] of byFile) { const f = textOf(rel); f.content = applySplices(f.original, 0, splices); }
   return out;
@@ -540,7 +566,9 @@ function diagnose(from, findAll, needle, where) {
 }
 
 /** Plain-text report for the CLI. */
-export function renderApply({ root, results }, { yes = false } = {}) {
+export function renderApply({ root, results: found }, { yes = false } = {}) {
+  // A name or a reason can hold a note's own words: one line each, whatever they are.
+  const results = found.map((r) => ({ ...r, ...Object.fromEntries(['file', 'reason', 'from', 'warning', 'resolveError'].filter((k) => r[k]).map((k) => [k, fenceValue(r[k])])) }));
   const out = [];
   const by = (s) => results.filter((r) => r.status === s);
   const writes = by(yes ? 'applied' : 'apply'), already = by('already'), skipped = by('skipped'), failed = by('failed');
@@ -563,5 +591,5 @@ export function renderApply({ root, results }, { yes = false } = {}) {
     for (const r of skipped) out.push(`  [${r.id}]${r.from ? ` "${short(r.from)}"` : ''}: ${r.reason}`);
   }
   out.push('', `${writes.length} ${yes ? 'applied' : 'to apply'}, ${already.length} already in source, ${failed.length ? `${failed.length} failed, ` : ''}${skipped.length} skipped.`);
-  return out.join('\n');
+  return visible(out.join('\n'));
 }

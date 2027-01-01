@@ -193,6 +193,21 @@ test('All text opens from the Edit text panel; edits reviewed and saved as copy 
   assert.match(readFileSync(join(dir, 'index.html'), 'utf8'), /<p>Fish &amp; peas, every Friday\.<\/p>/);
   assert.match(r.out, /3 applied/);
 
+  // A note a share visitor changed, closed while this view has its words: what is saved from them still says so.
+  const { handle } = await import('../server/store.js'), open = () => openProject(name, { src: dir }).items().filter((a) => a.status === 'pending');
+  const put = async (v, was, to) => { await v.locator('#doc .field', { hasText: was }).first().fill(to); await v.locator('#save').click(); };
+  await put(view, 'Posting since 2011.', 'Posting since 2012.');
+  for (let i = 0; i < 80 && !open().length; i++) await new Promise((r) => setTimeout(r, 75));
+  const theirs = open()[0], path = `annotations/${theirs.id}`;
+  await handle(new Request(`http://x/${path}`, { method: 'PATCH', body: JSON.stringify({ copy: { to: 'Posting since forever.' } }) }), name, path, { remote: true });
+  const second = await context.newPage(); await second.goto(view.url()); await second.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('agk-copy-drafts')).forEach((k) => localStorage.removeItem(k))); await second.reload();
+  await second.waitForFunction(() => window.__COPY_VIEW__?.ready && /Posting since forever\./.test(document.querySelector('#doc').innerText));
+  await openProject(name, { src: dir }).act('dismiss', theirs.id, 'not now');
+  await put(second, 'Posting since forever.', 'Posting since forever and ever.');
+  for (let i = 0; i < 80 && !open().length; i++) await new Promise((r) => setTimeout(r, 75));
+  assert.equal(open()[0].copy.to, 'Posting since forever and ever.'); assert.equal(open()[0].viaShare, true);
+  await second.close();
+
   // Phone: one column, no sideways scroll, the send bar on screen.
   const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   await phone.goto(view.url());

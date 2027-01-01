@@ -656,6 +656,8 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
     return ownsNote({ reviewer: rec.reviewer, clientId: rec.clientId });
   }
 
+  // Lines a share visitor had written in. Undo can bring their words back after the draft is gone.
+  const theirs = new Set();
   function save(node) {
     const id = tagged(node);
     if (!id) return;
@@ -664,6 +666,7 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
     // record rather than storing one that says "no change", which is
     // indistinguishable from a real edit in the store.
     if (node.innerHTML === originals.get(id)) {
+      if (record(id)?.viaShare) theirs.add(id);
       drop(NS + id);
     } else {
       // Sanitized on write as well as on read: a contenteditable accepts a rich
@@ -675,6 +678,7 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
       // their committed note keeps their wording, and mine gets its own id
       // rather than PATCHing theirs.
       if (!mineRec(prior)) { drop(PENDING + id); prior = prior.viaShare ? { viaShare: true } : {}; } // added to, their words are still theirs
+      if (theirs.has(id)) prior.viaShare = true;
       const reviewer = reviewerName();
       const clientId = prior.clientId || crypto.randomUUID();
       const start = starts.get(id) || (prior.place ? {} : startOf(node));
