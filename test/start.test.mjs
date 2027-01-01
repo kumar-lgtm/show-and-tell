@@ -102,6 +102,23 @@ test('start: stopping takes out the line it added, and leaves a line that was al
   assert.equal(readFileSync(file, 'utf8'), theirs);
 });
 
+test('start killed outright: its server goes too, and the next start takes the old line out', { timeout: 60000 }, async (t) => {
+  const { once } = await import('node:events'), { listServers } = await import('../server/registry.js');
+  const html = '<!doctype html><html><head><title>t</title></head><body><p>Hi</p></body></html>\n';
+  const dir = tree({ 'index.html': html }), file = join(dir, 'index.html'), name = uniqueName('killed'), port = await freePort(56050); dirs.push(dir);
+  const args = [dir, '--origin', 'http://localhost:1', '--name', name, '--port', String(port)];
+  const child = spawn(process.execPath, [CLI, 'start', ...args], { cwd: dir, env: { ...process.env, SHOW_AND_TELL_STORE: STORE }, stdio: ['ignore', 'pipe', 'inherit'] });
+  t.after(() => { try { child.kill('SIGKILL'); } catch {} });
+  await new Promise((ready) => { let out = ''; child.stdout.on('data', (d) => { out += d; if (/is live for/.test(out)) ready(); }); });
+  const gone = once(child, 'exit'); child.kill('SIGKILL'); await gone;
+  for (let i = 0; i < 100 && listServers().some((s) => s.name === name); i++) await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(listServers().filter((s) => s.name === name), []);
+  assert.notEqual(readFileSync(file, 'utf8'), html, 'nobody was there to take the line out');
+  const again = await startThenStop(args, dir);
+  assert.match(again, /The loader line is out of index\.html/, again);
+  assert.equal(readFileSync(file, 'utf8'), html);
+});
+
 test('demo: the page with its loader, HEAD, and what is not there', { timeout: 40000 }, async (t) => {
   const { once } = await import('node:events'), { request } = await import('node:http');
   const port = await freePort(8300);

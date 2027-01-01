@@ -24,7 +24,7 @@ export function showAndTell(opts = {}) {
         dev = command === 'dev';
         if (!dev) return;
         name = reviewName(opts.name, fileURLToPath(config.root));
-        injectScript('head-inline', loaderGate({ port, name, hint: opts.start === false ? undefined : `nothing on port ${port}; restart the dev server` }));
+        injectScript('head-inline', loaderGate({ port, name, hint: opts.start === false ? undefined : `nothing on port ${port}; restart the dev server`, game: !!opts.game }));
       },
       'astro:server:setup': async ({ server, logger }) => {
         if (!dev || opts.start === false) return;

@@ -120,7 +120,7 @@ test('the name prompt can sign a saved unsigned note without rewriting an existi
   assert.equal(signed.body.reviewer, 'Ana');
   assert.equal(signed.body.comment, note.comment);
   const changed = await api(name, 'PATCH', `annotations/${note.id}`, { reviewer: 'Ben' });
-  assert.equal(changed.body.reviewer, 'Ana');
+  assert.equal(changed.status, 403); assert.match(changed.body.error, /this note is Ana's/);
   assert.equal(openProject(name).get(note.id).reviewer, 'Ana');
   const edit = await seedEdit(name, { from: 'Before', to: 'After' });
   const combined = await api(name, 'PATCH', `annotations/${edit.id}`, { reviewer: 'Ana', edit: { to: 'Better' } });

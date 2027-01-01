@@ -32,9 +32,9 @@ export const statusOf = (err) => Number(String(err?.message || "").match(/: (\d{
 /**
  * One z-order for everything we add. Panels share a single level because only
  * one is ever visible (see `slotPanel`); toasts and the offline notice sit just
- * above them, markers below.
+ * above them. Markers are under the bar and the comment box too (native/style.js LEVEL).
  */
-export const Z = { marker: 2147483640, panel: 2147483644, notice: 2147483645, toast: 2147483646 };
+export const Z = { marker: 2147483634, panel: 2147483644, notice: 2147483645, toast: 2147483646 };
 
 /**
  * The panel slot: the space above the toolbar holds one panel at a time.
@@ -183,7 +183,9 @@ function toolbarBand() {
   if (!r) return { top: 0, bottom: 0 };
   return (r.top + r.bottom) / 2 > innerHeight / 2
     ? { top: 0, bottom: Math.max(0, innerHeight - r.top + TOOLTIP_ROOM) }
-    : { top: Math.max(0, r.bottom + 12), bottom: 0 };
+    // Dragged into the upper half it floats over the page, as it does anywhere else. Only
+    // a bar docked at the very top takes room there.
+    : { top: r.top <= 24 ? Math.max(0, r.bottom + 12) : 0, bottom: 0 };
 }
 export function reserveSurface(el, side) { if (el) { surfaces.set(el, side); scheduleInsets(); } }
 export function releaseSurface(el) { if (surfaces.delete(el)) scheduleInsets(); }
@@ -944,8 +946,10 @@ function locateElement(a) {
   // sends only a point), to that point. On a tie the one it had.
   const point = { x: ((Number(a.x) || 0) / 100) * (a.viewport?.width || innerWidth), y: Number(a.y) || 0 };
   let best = list[0], only = null;
-  if (list.length > 1) {
+  if (list.length > 1 || (!kept && a.nth?.near && a.nth.of > 1)) {
     const out = {}; best = pickTarget([path], { ...noteHints(a), point }, out); only = out.only;
+    twinGone.delete(id);
+    if (!best && !kept && a.nth?.near) { twinGone.add(id); return null; } // the one it was on is gone, and another that looks like it is not it
     if (!list.includes(best)) { best = kept || list[0]; only = null; }
     // The element it had says something else. Usually that is the agent's edit, and
     // it stays. It left only when what set it apart is now on exactly one other:
@@ -963,6 +967,57 @@ function whatItSays(el, list) {
   while (card.parentElement && card.parentElement !== document.body && !list.some((n) => n !== el && card.parentElement.contains(n))) card = card.parentElement;
   return () => `${card.contains(el)}\n${el.textContent}\n${card === el ? '' : (card.querySelector('h1,h2,h3,h4,h5,h6,legend,caption,figcaption') || card).textContent}`;
 }
+/** Was the note made on one element of the page (not a region, a point or several things)? Then without it there is no place for its marker. */
+export const onElement = (a) => { const path = a.elementPath || a.selector || ''; if (a.isMultiSelect || a.elementBoundingBoxes?.length || a.box || !path || /^(?:region |\[|html$|body$)|⟨shadow⟩/.test(path)) return false; try { document.createDocumentFragment().querySelector(path.split(' >>> ')[0]); return true; } catch { return false; } };
+const twinGone = new Set(); // ids of notes on one of several, when the others are here and it isn't
+const met = new Set(); // ids of notes whose element this page has had
+const idOf = (a) => String(a.clientId || a.id);
+/**
+ * Has what the note is on gone from this page? Only when it was seen here: after an
+ * edit to a class the old path finds nothing, and the recorded place is still right.
+ * `target`: what the path finds now.
+ */
+export function lost(a, target) {
+  if (target) { met.add(idOf(a)); return false; }
+  return onElement(a) && met.has(idOf(a));
+}
+/** An element that draws no box of its own (display: contents) is where its first drawn child is. */
+export function boxed(el) {
+  for (let n = el; n; n = [...n.children].find((c) => c.getClientRects().length || getComputedStyle(c).display === 'contents')) if (n.getClientRects().length || (n.ownerDocument.defaultView || window).getComputedStyle(n).display !== 'contents') return n;
+  return el;
+}
+/** One step out: the parent, or the component or frame it is inside. */
+function outward(n) {
+  if (n.parentElement) return n.parentElement;
+  const root = n.getRootNode();
+  if (root.host) return root.host;
+  try { return root !== document && root.defaultView?.frameElement || null; } catch { return null; }
+}
+/**
+ * Is an element there to be seen, wherever the window is scrolled to? Not when it is
+ * hidden (another tab of the page, a closed panel) or scrolled out of the box it is in.
+ */
+export function shownInPage(el) {
+  const r = pageRect(el), styleOf = (n) => (n.ownerDocument.defaultView || window).getComputedStyle(n);
+  if (!r.width && !r.height) return false;
+  if (el.checkVisibility?.({ visibilityProperty: true }) === false) return false;
+  const y = Math.min(r.height, 4), x = Math.min(r.width, 4);
+  let out = styleOf(el).position;
+  for (let n = outward(el), from = el; n && n !== document.body && n !== document.documentElement; from = n, n = outward(n)) {
+    const frame = n.ownerDocument !== from.ownerDocument;
+    if (frame) out = 'static'; // placed inside the frame, whatever it was there
+    if (out === 'fixed') { while (n && n.ownerDocument === from.ownerDocument) { from = n; n = outward(n); } if (!n) break; out = 'static'; }
+    const css = styleOf(n);
+    if (css.display === 'contents' || css.display === 'inline') { if (css.display === 'inline' && css.position !== 'static') out = css.position; continue; } // overflow does nothing on these
+    const root = n === n.ownerDocument.body || n === n.ownerDocument.documentElement;
+    if (!root && (/^I?FRAME$/.test(n.tagName) || (!(out === 'absolute' && css.position === 'static') && (css.overflowX !== 'visible' || css.overflowY !== 'visible')))) {
+      const p = pageRect(n), all = /^I?FRAME$/.test(n.tagName);
+      if (((all || css.overflowY !== 'visible') && (r.bottom < p.top + y || r.top > p.bottom - y)) || ((all || css.overflowX !== 'visible') && (r.right < p.left + x || r.left > p.right - x))) return false;
+    }
+    if (css.position !== 'static') out = css.position;
+  }
+  return true;
+}
 export function recordVisible(el) {
   if (!onScreen(el)) return false;
   const r = el.getBoundingClientRect();
@@ -975,6 +1030,26 @@ export function recordVisible(el) {
   }
   return true;
 }
+/**
+ * The element a marker follows. When it has gone, the same words right where it was are it in
+ * another tag (a hot reload does that); the same words anywhere else are a tab or a link that
+ * says so too. Its own path is tried first each time. A miss is good for about a second: a note
+ * whose element never comes back would be searched for twice a second for good.
+ */
+const MISS = 1200, misses = new Map(), homes = new Map(); // id → when it was last looked for; the parent it was in
+function placeOf(a) {
+  const id = idOf(a), keyed = a.reviewContext?.group || recordPath(a.elementPath), now = performance.now();
+  if (!keyed && now - (misses.get(id) ?? -Infinity) < MISS) return null;
+  let found = noteElement(a);
+  if (found) { if (found.parentElement && homes.get(id)?.deref() !== found.parentElement) homes.set(id, new WeakRef(found.parentElement)); }
+  else if (!keyed && !twinGone.has(id) && onElement(a)) {
+    const home = homes.get(id)?.deref(), words = (s) => String(s || '').replace(/\s+/g, ' ').trim(), texts = home?.isConnected ? noteHints(a).texts.map(words) : [];
+    const same = texts.length ? [...home.children].filter((n) => texts.includes(words(n.textContent))) : [];
+    if (same.length === 1) found = same[0];
+  }
+  if (found) misses.delete(id); else if (!keyed) misses.set(id, now);
+  return found && boxed(found);
+}
 function noteEntries() {
   const out = [];
   for (const el of document.querySelectorAll('[data-sat-root] [data-kit-note]')) {
@@ -983,10 +1058,12 @@ function noteEntries() {
     // A note with no place on the page (an All text edit names a line in the
     // source) and no element to follow has nowhere to sit: it used to be drawn
     // half off the top-left corner, where a keyboard comment then landed on it.
-    const target = noteElement(a), placed = Number.isFinite(Number(a.x)) && Number.isFinite(Number(a.y)) && (Number(a.x) !== 0 || Number(a.y) !== 0);
+    const target = placeOf(a), placed = Number.isFinite(Number(a.x)) && Number.isFinite(Number(a.y)) && (Number(a.x) !== 0 || Number(a.y) !== 0);
     const keyed = a.reviewContext?.group || recordPath(a.elementPath);
-    el.style.visibility = keyed ? (recordVisible(target) ? '' : 'hidden') : !target && !placed ? 'hidden' : '';
-    if (keyed && el.style.visibility === 'hidden') continue;
+    el.style.visibility = keyed ? (recordVisible(target) ? '' : 'hidden') : target ? (shownInPage(target) ? '' : 'hidden') : !placed ? 'hidden' : '';
+    if (!keyed && (lost(a, target) || (!target && twinGone.has(idOf(a))))) el.style.visibility = 'hidden';
+    // A hidden marker keeps its last place inside the page: left where its element went, it made the page longer.
+    if (el.style.visibility === 'hidden') { if (!keyed) { el.style.left = '0'; el.style.top = '0'; } continue; }
     out.push({ key: 'note:' + a.id, target, el, width: MARKER, touchReach: 22,
       // Nothing to follow: back to where the toolbar would have drawn it.
       missing: () => { el.style.left = a.x + '%'; el.style.top = a.y + 'px'; } });
@@ -1002,7 +1079,8 @@ if (typeof window !== 'undefined' && typeof document?.addEventListener === 'func
   markerLayer('notes', noteEntries);
   // Virtualizers swap records without resizing the document.
   const repositionRows = e => {
-    if ([...notes.values()].some(n => n.reviewContext?.group || recordPath(n.elementPath) || (!e && n.nth))) scheduleMarkers();
+    // Inside a scroller of the page's own every marker moves; with the page itself they all go along.
+    if (e && e.target !== document ? notes.size : [...notes.values()].some(n => n.reviewContext?.group || recordPath(n.elementPath) || (!e && n.nth))) scheduleMarkers();
   };
   document.addEventListener('scroll', repositionRows, { capture:true, passive:true });
   if (typeof MutationObserver === 'function') {

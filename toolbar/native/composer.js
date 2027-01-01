@@ -316,10 +316,21 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
     if (!changed() && !it.about.unsent) { close(); return; }
     await work(it, () => onSave(it.about, comment), 'save');
   }
+  /** Closed by the agent while it was being reworded: the words can still go, as a note of their own. */
+  function asNew(it) {
+    saveWriting(it.about, true, null);
+    const { id, clientId, status, resolution, replies, proof, verdict, shots, updatedAt, createdAt, revisedAt, stamp, comment, ...about } = it.about;
+    it.about = about; it.editing = false;
+    it.box.querySelector('.sat-primary').textContent = 'Add as new note';
+    it.box.querySelector('.sat-delete')?.remove();
+    why('This note was closed while you were writing. Add your words as a new note, or cancel.');
+    it.field.focus({ preventScroll: true });
+  }
   async function work(it, run, what) {
     it.busy = true; it.box.setAttribute('aria-busy', 'true'); why('');
     try { await run(); if (now === it) close(); }
-    catch (e) { if (now === it) { why(failMessage(e.status || 0, what)); it.field?.focus({ preventScroll: true }); } else say(failMessage(e.status || 0, what)); }
+    catch (e) { if (now === it && it.editing && /closed|not found/.test(e.reason || '')) asNew(it);
+      else if (now === it) { why(failMessage(e.status || 0, what)); it.field?.focus({ preventScroll: true }); } else say(failMessage(e.status || 0, what)); }
     finally { it.busy = false; it.box.removeAttribute('aria-busy'); }
   }
 

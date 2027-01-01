@@ -207,7 +207,7 @@ export async function saveNote({ note, submit, endpoint, stored = null, request 
   try {
     const res = await request(`${endpoint}/annotations/${encodeURIComponent(record.id)}`, {
       method: "PATCH", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ note: note.note, intent: note.intent }),
+      body: JSON.stringify({ note: note.note, intent: note.intent, ...(note.reviewer ? { reviewer: note.reviewer } : {}) }),
     });
     status = res.status;
     if (res.ok) return { ...record, note: note.note, intent: note.intent };
@@ -486,7 +486,7 @@ export function createArrange({ endpoint = "", getSession, submit, onClose, newI
     if (!item?.mine || item.leaving) return;
     item.leaving = true; say("Taking it back…"); render();
     let ok = false;
-    try { ok = (await fetch(`${base}/annotations/${encodeURIComponent(id)}/withdraw`, { method: "POST" })).ok; } catch { /* said below */ }
+    try { ok = (await fetch(`${base}/annotations/${encodeURIComponent(id)}/withdraw`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reviewer: reviewerName() || undefined }) })).ok; } catch { /* said below */ }
     if (dead) return;
     item.leaving = false;
     if (ok) added.delete(id);

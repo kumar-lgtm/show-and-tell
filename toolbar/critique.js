@@ -1,3 +1,4 @@
+import { putBack } from './inline-style.js';
 import { pickTarget } from '../server/target.js';
 import { pageRect } from './selector.js';
 /**
@@ -255,6 +256,8 @@ export function createCritique({ endpoint, opinion = true, toolbar = true }) {
       :host([data-sk-theme=light]) .panel { --sk-danger: #cd2b31; --sk-hairline-2: rgba(0,0,0,0.16); }
       .panel[hidden] { display: none; }
       .hd { flex: none; gap: 8px; padding: 11px 12px; }
+      /* A phone on its side: the two bars would leave no room for a note, so all of it scrolls. */
+      @media (max-height: 490px) { .panel { display: block; overflow-y: auto; } .hd { position: sticky; top: 0; z-index: 1; background: var(--sk-surface); } .list { overflow: visible; max-height: none; } }
       .hd .sub { font-size: 12px; font-weight: 400; color: var(--sk-text-3); }
       svg { width: 16px; height: 16px; flex: none; }
       .bar { flex: none; display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--sk-hairline); font-size: 12px; color: var(--sk-text-2); }
@@ -494,7 +497,9 @@ ${threadCSS()}
         // padding-left or padding:var(--x) would otherwise be lost.
         const attr = target.getAttribute("style");
         target.style.setProperty(s.property, s.to, "important");
-        restore = () => { if (attr == null) target.removeAttribute("style"); else target.setAttribute("style", attr); };
+        const shown = target.getAttribute("style");
+        // Changed by the page meanwhile: take off only the preview.
+        restore = () => { if (target.getAttribute("style") !== shown) putBack(target, attr, [s.property]); else if (attr == null) target.removeAttribute("style"); else target.setAttribute("style", attr); };
       }
     }
     preview = { id: a.id, mode, restore, before };
@@ -577,6 +582,7 @@ ${threadCSS()}
         if (out.fixNote) roundChanged();
       });
     } catch (err) {
+      extra.onUndo?.(); // not decided, so its change is not in my drafts either
       // A concurrent decision may have won while its stream event was held.
       deciding.delete(a.id);
       await load();
@@ -635,8 +641,11 @@ ${threadCSS()}
     const tweak = window.__SAT_TWEAK__;
     const where = checks ? `at ${listWidths(f.widths)}px` : "";
     if (useFix && target && f.suggestion && typeof tweak?.draft === "function") {
-      const handle = tweak.draft({ element: target, selector: f.selectors[0], property: f.suggestion.property, from: f.suggestion.from, to: f.suggestion.to });
-      if (handle) { settle(f.id, "In your Tweak drafts", () => tweak.undraft?.(handle)); return; }
+      // One row can stand for several elements that fail alike: every one of them, or a note that names them all.
+      const handles = f.selectors.map((selector) => { const el = find(selector); return el && tweak.draft({ element: el, selector, property: f.suggestion.property, from: f.suggestion.from, to: f.suggestion.to }); });
+      const undraft = () => { for (const h of handles) if (h) tweak.undraft?.(h); };
+      if (handles.every(Boolean)) { settle(f.id, handles.length > 1 ? `${handles.length} changes in your Tweak drafts` : "In your Tweak drafts", undraft); return; }
+      undraft();
     }
     const fix = useFix && f.suggestion ? ` Fix: set ${f.suggestion.property} to ${f.suggestion.to} (now ${f.suggestion.from}).` : "";
     try {
@@ -650,7 +659,7 @@ ${threadCSS()}
         ...noteHint(target), ...(reviewer ? { reviewer } : {}),
       });
       roundChanged();
-      settle(f.id, "Added to your round", async () => { await post(`/annotations/${note.id}/withdraw`, {}); roundChanged(); });
+      settle(f.id, "Added to your round", async () => { await post(`/annotations/${note.id}/withdraw`, reviewer ? { reviewer } : {}); roundChanged(); });
     } catch (err) { flash = failMessage(err?.status || 0, "save"); render(); }
   }
   function dismissMeasured(f) {
@@ -953,7 +962,8 @@ ${threadCSS()}
       g.append(el("span", "", String(measured.filter(open).length)));
       list.append(g);
       for (const f of measured) list.append(measuredRow(f));
-      if (!measured.length) list.append(el("div", "empty", "Nothing failed."));
+      if (!measured.length) list.append(el("div", "empty", checks.findings.length ? "Everything found here is marked Not an issue." : checks.left ? "Nothing failed in the part that was measured." : "Nothing failed."));
+      if (checks.left) list.append(el("div", "empty", checks.left));
       if (checks.passed) {
         const p = el("button", "passed");
         p.type = "button";

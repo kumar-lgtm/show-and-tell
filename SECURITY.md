@@ -28,6 +28,18 @@
   `--include-shared`. Notes and unsent text edits left over a share before
   0.8.1 carry no such mark: read their diffs, or clear them, before the first
   `--yes` after updating.
+- **`--agent`** (off unless you pass it) starts Claude Code or Codex on your
+  computer, signed in as you, each time someone presses Send on the page. It can
+  edit files in the project folder. Claude Code runs without a shell or web
+  tools and is refused secrets such as `.env`, and files that run commands by
+  themselves: `package.json`, lockfiles, build config, CI, shell scripts and
+  editor settings. Tailwind and UnoCSS config stay editable, because a note
+  about a colour lands there; they run in your build, so read those changes.
+  Codex runs in its own workspace sandbox, which has no such list, so Show and
+  tell compares those files after each run. If one changed, the note stays open
+  and says which, and nothing else runs until you resume. The agent does edit
+  your page's own code, which your dev server runs, so use this on projects and
+  with reviewers you trust. A `share` link can't press Send for a local agent.
 - **Voice** runs a local Whisper model on `127.0.0.1`. The first run builds a
   Python environment from pinned versions
   (`skill/show-and-tell/scripts/voice-requirements.txt`) and downloads the
@@ -44,10 +56,12 @@ package file carries a signed provenance attestation:
 gh attestation verify kumar-lgtm-show-and-tell-<version>.tgz -R kumar-lgtm/show-and-tell
 ```
 
-Release tags can't be moved or deleted, and `main` can't be force-pushed. Every
-push runs the tests, checks the shipped bundle matches its source, and runs
-CodeQL; pull requests also get a dependency review. Actions are pinned to
-commit hashes.
+Release tags can't be moved or deleted, and `main` can't be force-pushed. Before
+a release, `pnpm ci:local` runs the tests on Node 22 and 24, runs the toolbar in
+Chromium, checks the shipped bundle against its source, scans the code with
+Semgrep's pinned community rules, and checks dependencies for known
+vulnerabilities. The release workflow runs the tests again on Linux before it
+builds the package. Its actions are pinned to commit hashes.
 
 ## Reporting a vulnerability
 

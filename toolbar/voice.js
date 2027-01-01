@@ -305,9 +305,11 @@ export function createVoice({endpoint,sessionId,config={},contextFor}) {
   // scroll alone, the reviewer may have scrolled away on purpose).
   const decorated=new WeakSet(),observed=new WeakSet(),present=new WeakMap();
   const fieldKey=a=>a.dataset.focus||a.id||a.getAttribute('aria-label')||a.placeholder||'';
-  function decorate(root){if(!root||root===ui.root)return;if(!observed.has(root)){observed.add(root);new MutationObserver(()=>queueMicrotask(()=>decorate(root))).observe(root,{childList:true,subtree:true});}
+  function decorate(root){if(!root||root===ui.root)return;if(!observed.has(root)){observed.add(root);
+      // In our own layers at once. On the page a busy app changes every frame: look a few times a second, and only for our hosts.
+      let due=0;new MutationObserver(()=>{if(root!==document)queueMicrotask(()=>decorate(root));else due||=setTimeout(()=>{due=0;decorate(root);},250);}).observe(root,{childList:true,subtree:true});}
     const was=present.get(root)||new Set(),now=new Set();present.set(root,now);
-    for(const area of root.querySelectorAll('textarea')){if(!area.closest('[data-annotation-popup]'))now.add(fieldKey(area));if(decorated.has(area)||area.closest('[data-voice-editor]')||/webhook|url/i.test(area.placeholder||'')||area.getAttribute('aria-label')==='Webhook URL')continue;const host=root.host;const isFeedback=host?.matches('.sk-edit-ui')||area.closest('[data-sat-root],#sat-root,[data-feedback-toolbar]');if(!isFeedback)continue;decorated.add(area);let caret=null;const b=button('Dictate note',()=>{const at=caret;caret=null;dictate(area,at);},'mic');b.onpointerdown=e=>{e.preventDefault();caret={before:area.value,start:area.selectionStart,end:area.selectionEnd};};b.dataset.voiceDictate='';markChrome(b);
+    for(const area of root===document?root.querySelectorAll('[data-sat-root] textarea,[data-feedback-toolbar] textarea'):root.querySelectorAll('textarea')){if(!area.closest('[data-annotation-popup]'))now.add(fieldKey(area));if(decorated.has(area)||area.closest('[data-voice-editor]')||/webhook|url/i.test(area.placeholder||'')||area.getAttribute('aria-label')==='Webhook URL')continue;const host=root.host;const isFeedback=host?.matches('.sk-edit-ui')||area.closest('[data-sat-root],#sat-root,[data-feedback-toolbar]');if(!isFeedback)continue;decorated.add(area);let caret=null;const b=button('Dictate note',()=>{const at=caret;caret=null;dictate(area,at);},'mic');b.onpointerdown=e=>{e.preventDefault();caret={before:area.value,start:area.selectionStart,end:area.selectionEnd};};b.dataset.voiceDictate='';markChrome(b);
       // The toolbar's comment popup does not set a text colour on the element
       // the button lands in, so "inherit" picked up the PAGE's body colour:
       // near-black on the dark popup, an invisible 44px gap (UX review finding 4).
@@ -325,7 +327,7 @@ export function createVoice({endpoint,sessionId,config={},contextFor}) {
       if(popup||area.parentElement?.classList.contains('field'))area.after(b);else fieldRow(area,b);
       if(!popup){area.addEventListener('focus',()=>requestAnimationFrame(()=>revealForm(area)));if(!was.has(fieldKey(area))||area.getRootNode().activeElement===area)requestAnimationFrame(()=>revealForm(area));}
       if(popup){area.dataset.voiceDictated='';const fit=()=>{if(!b.isConnected||!area.isConnected)return;b.style.top=area.offsetTop+Math.max(0,(Math.min(area.offsetHeight,88)-44)/2)+'px';b.style.left=area.offsetLeft+area.offsetWidth+6+'px';};fit();if(typeof ResizeObserver==='function'){const ro=new ResizeObserver(fit);ro.observe(area);ro.observe(popup);}requestAnimationFrame(fit);}}
-    for(const node of root.querySelectorAll('*'))if(node.shadowRoot&&node!==ui.host)decorate(node.shadowRoot);
+    for(const node of root.querySelectorAll(root===document?'.sk-edit-ui,[data-feedback-toolbar],[data-sat-root]':'*'))if(node.shadowRoot&&node!==ui.host)decorate(node.shadowRoot);
   }
   // Wrap a field and its mic in a row. Moving a focused field blurs it, so
   // focus and the caret come back with it.

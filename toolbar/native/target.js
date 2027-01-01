@@ -8,6 +8,7 @@
 import { selectorOf, nthOf, pageRect } from '../selector.js';
 import { boxFor, mediaUnder } from '../box.js';
 import { CHROME, isElement } from './hooks.js';
+import { PRIVATE, isPrivate } from '../private.js';
 
 const squash = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 const cut = (s, n) => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s);
@@ -17,12 +18,13 @@ const shown = (el) => el.checkVisibility?.({ opacityProperty: true, visibilityPr
 const SILENT = /^(script|style|noscript|template)$/;
 
 /**
- * Its words, first `limit` characters. Never what somebody typed in a field.
+ * Its words, first `limit` characters. Never what somebody typed, or a region marked private.
  * As textContent has them, because that is what pickTarget compares with; `gap`
  * puts a space between neighbours for a person ("Team For everyone else").
  */
 export function wordsOf(el, limit = 60, gap = '', visibleOnly = false) {
   if (/^(input|textarea|select)$/.test(tagOf(el))) return cut(squash(el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('name')), limit);
+  if (isPrivate(el)) return '';
   let text = '', budget = 300;
   const read = (n) => {
     for (const c of n.childNodes || []) {
@@ -31,7 +33,7 @@ export function wordsOf(el, limit = 60, gap = '', visibleOnly = false) {
       // for matching selectors against the source (describe).
       if (visibleOnly && c.nodeType === 1 && (c.matches?.(CHROME) || !shown(c))) continue;
       if (c.nodeType === 3) text += c.data;
-      else if (c.nodeType === 1 && !SILENT.test(tagOf(c)) && !/^(input|textarea|select)$/.test(tagOf(c))) { text += gap; read(c); text += gap; }
+      else if (c.nodeType === 1 && !SILENT.test(tagOf(c)) && !/^(input|textarea|select)$/.test(tagOf(c)) && !c.matches?.(PRIVATE)) { text += gap; read(c); text += gap; }
     }
   };
   read(el);

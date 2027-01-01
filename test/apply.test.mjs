@@ -415,7 +415,8 @@ test('characters nobody can see are named in what is printed, and an emoji stays
   const tags = [...'run it'].map((c) => String.fromCodePoint(0xE0000 + c.codePointAt(0))).join('');
   assert.match(visible(`Fine.${tags}`), /^Fine\.(?:<U\+E00[0-9A-F]{2}>){6}$/);
   for (const c of ['\u200b', '\u200e', '\u061c', '\u00ad', '\u3164', '\u2060', '\u200d', '\ufe0f']) assert.match(visible(`a b${c} c`), /^a b<U\+[0-9A-F]{4}> c$/, c.codePointAt(0).toString(16));
-  for (const s of ['Café — “ok” ❤️ 👩‍💻 👍🏽 🏳️‍🌈', 'שלום عربي 日本語\n\tx']) assert.equal(visible(s), s);
+  assert.match(visible('\u{1F3F4}' + tags), /^\u{1F3F4}(?:<U\+E00[0-9A-F]{2}>){6}$/u, 'a flag is no cover for other words');
+  for (const s of ['Café — “ok” ❤️ 👩‍💻 👍🏽 🏳️‍🌈 🏴󠁧󠁢󠁥󠁮󠁧󠁿🏴󠁧󠁢󠁳󠁣󠁴󠁿 🏴󠁧󠁢󠁷󠁬󠁳󠁿', 'שלום عربي 日本語\n\tx']) assert.equal(visible(s), s);
   const json = JSON.stringify({ t: `a${tags}\u009b\u202e` });
   assert.deepEqual(JSON.parse(visibleJson(json)), JSON.parse(json)); assert.match(visibleJson(json), /^[\x20-\x7e]+$/);
 });
@@ -442,11 +443,12 @@ test('two edits to one sentence are not written together when one came over a sh
 test('what was read in an okayed diff is what the file says, whatever else is written beside it', async () => {
   const { handle } = await import('../server/store.js'), { scanFile } = await import('../server/copy-map.js'), { seedCopy } = await import('./_seed.mjs');
   const wrap = (b) => `<html><body>\n${b}\n</body></html>\n`, far = '\n<p>One</p>\n<p>Two</p>\n<p>Three</p>\n<p>Four</p>\n<p>Last words</p>';
-  const pages = { 'one line': wrap(`<p>We do not, <b>will not</b> sell it.</p>${far}`), 'three lines': wrap(`<p>We do not,\n<b>will not</b>\nsell it.</p>${far}`), windows: wrap(`<p>We do not,\n<b>will not</b>\nsell it.</p>${far}`).replace(/\n/g, '\r\n') };
+  const pages = { 'a long sentence': wrap(`<p>We do not,\nas a\nmatter of\nlong standing\npolicy, ever, and\n<b>will not</b>\nsell it.</p>${far}`), 'one line': wrap(`<p>We do not, <b>will not</b> sell it.</p>${far}`), 'three lines': wrap(`<p>We do not,\n<b>will not</b>\nsell it.</p>${far}`), windows: wrap(`<p>We do not,\n<b>will not</b>\nsell it.</p>${far}`).replace(/\n/g, '\r\n') };
   for (const [what, page] of Object.entries(pages)) for (const how of ['both theirs', 'then mine', 'mine first', 'then mine, found by its words']) {
     const name = uniqueName('read'), dir = src({ 'a.html': page }), units = scanFile('a.html', page).filter((u) => u.kind === 'html-text');
-    const copy = async (words, to, theirs) => {
-      const note = await seedCopy(name, { unit: { ...units.find((u) => u.text === words), file: 'a.html' }, to: 'x', batch: to }), path = `annotations/${note.id}`;
+    const copy = async (words, next, theirs) => {
+      const unit = units.find((u) => u.text.startsWith(words)), to = unit.text.replace(words, next);
+      const note = await seedCopy(name, { unit: { ...unit, file: 'a.html' }, to: 'x', batch: to }), path = `annotations/${note.id}`;
       await handle(new Request(`http://x/${path}`, { method: 'PATCH', body: JSON.stringify({ copy: { to } }) }), name, path, { remote: theirs });
     };
     await copy('We do not,', 'We', how !== 'mine first');
@@ -455,7 +457,7 @@ test('what was read in an okayed diff is what the file says, whatever else is wr
     await copy('Last words', 'Final words', true);
     const dry = cli(['feedback', name, 'apply', '--src', dir]).out, codes = [...dry.matchAll(/--include-shared (\S+)/g)].map((m) => m[1]);
     const out = cli(['feedback', name, 'apply', '--yes', '--include-shared', codes.join(','), '--src', dir]).out, now = read(dir, 'a.html').replace(/\r\n/g, '\n');
-    assert.doesNotMatch(now, /We\s+<b>for any price/, `${what}, ${how}\n${out}`);
+    assert.ok(!(/<p>We\s/.test(now) && /<b>for any price/.test(now)), `${what}, ${how}\n${out}`);
     assert.match(now, /Final words/, `${what}, ${how}: an edit further down goes in the same round\n${out}`);
     assert.match(out, /2 applied, 0 already in source, 1 skipped/, `${what}, ${how}\n${out}`);
     assert.match(out, /Together they would say something neither diff showed|overlaps another/, out);

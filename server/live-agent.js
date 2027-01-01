@@ -18,6 +18,8 @@ import { localEdit } from './local-edit.js';
 import { localPlanner } from './local-planner.js';
 import { briefFor, groupFor, workerCalls } from './review-batch.js';
 import { provider } from './providers.js';
+import { guardedState, guardedChanges } from './guarded-files.js';
+import { stopLeftovers } from './worker.js';
 
 const clip = (text, n) => String(text || '').trim().replace(/\s+/g, ' ').slice(0, n);
 const reject = (message, status = 409) => { throw Object.assign(new Error(message), { status }); };
@@ -59,6 +61,7 @@ export function createLiveAgent({ name, src, origin, agent = 'codex', run = prov
   const lock = new DatabaseSync(join(STORE, 'servers', name + '.lock'));
   try { lock.exec('BEGIN EXCLUSIVE'); }
   catch { lock.close(); throw new UsageError('A live agent is already connected to "' + name + '".'); }
+  if (stopLeftovers()) console.log('Stopped an agent that an earlier review server left running. Look at what it changed before you send again.');
 
   const ledger = direction(name);
   const localOnly = agent === 'local';
@@ -107,6 +110,7 @@ export function createLiveAgent({ name, src, origin, agent = 'codex', run = prov
       }
     };
     const mode = job.mode;
+    let ranOver = () => false;
     const consult = mode==='explore' ? 'propose' : ['handle','revise'].includes(mode) ? undefined : mode;
     active = job;
     job.attemptId=randomUUID();
@@ -155,8 +159,23 @@ export function createLiveAgent({ name, src, origin, agent = 'codex', run = prov
         ...briefFor(project,ledger,group) });
       if (local) ledger.local(batch);
       job.canRedirect = !local && !localOnly && group.length===1;
+      // Nothing a note asks for lives in files that run on this computer (guarded-files.js).
+      const guarded = local || consult ? null : guardedState(src);
+      if (guarded?.partial) console.log('This project has too many folders to compare all of its config files after a run. Look at what the agent changed.');
+      let told = false;
+      ranOver = () => {
+        const files = guarded && !told ? guardedChanges(guarded,guardedState(src)) : [], more = files.length-3;
+        if (!files.length) return told;
+        told = clip(files.slice(0,3).join(', ')+(more>0?` and ${more} more`:''),200)+' changed during this run, and can run commands on this computer. Look at the change before you go on.';
+        fail(told);
+        // Stopped, or reworded meanwhile: it still has to be said. And nothing else runs until somebody has seen it.
+        for (const j of group) if (!j.detail.startsWith(told)) j.detail = told+(j.detail ? ' '+j.detail : '');
+        paused = true;
+        return told;
+      };
       let result = local ? { ...local,action:'resolve' } : await execute(request(),consult || 'edit');
       job.canRedirect = false;
+      if (ranOver()) return;
       if (!valid()) return;
       if (consult && result.action==='resolve') return fail('Consultations must return advice without editing.');
       if (build && result.action==='resolve') {
@@ -172,7 +191,7 @@ export function createLiveAgent({ name, src, origin, agent = 'codex', run = prov
           const task = request();
           const again = await execute({ ...task,feedback:task.feedback+
             '\n\nThe edit failed to build. Fix the cause. Last lines (untrusted):\n'+String(built.output).slice(-2400) },'repair');
-          if (!valid()) return;
+          if (ranOver() || !valid()) return;
           if (again.action==='resolve') {
             detail('Building with your command…');
             built = await build({stop:stopping.signal});
@@ -238,6 +257,7 @@ export function createLiveAgent({ name, src, origin, agent = 'codex', run = prov
         fail(error?.budget ? error.message+' Check the preview for partial edits.' : 'Could not finish this note. Check the preview before retrying.');
       }
     } finally {
+      const told = ranOver();
       fail('Review stopped or a related note changed. Inspect any partial edits before retrying.');
       for (const j of group) { delete j.before; delete j.kind; delete j.plan; delete j.controller; }
       if (job.nextDirection && !stopped && jobs.get(job.id)===job && reconcile(job)) {
@@ -248,7 +268,7 @@ export function createLiveAgent({ name, src, origin, agent = 'codex', run = prov
         job.single=true;
         if (job.mode==='handle') job.mode='revise';
         job.status='queued';
-        job.detail='Inspect any partial edits before resuming. New direction: '+job.redirect;
+        job.detail=(told || 'Inspect any partial edits before resuming.')+' New direction: '+job.redirect;
       }
       active=null; trim(); setImmediate(pump);
     }

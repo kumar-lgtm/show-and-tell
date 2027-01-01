@@ -7,6 +7,7 @@
  * contains or crosses. Everything is short, capped plain text; the model
  * (voice-model.js) sanitises it again before it is saved.
  */
+import { publicText } from './private.js';
 
 const CHROME = '[data-feedback-toolbar],[data-sat-root],#sat-root,[data-sk-no-edit]';
 const INTERACTIVE = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=tab],[role=menuitem],[role=switch]';
@@ -52,14 +53,14 @@ export function roleOf(node) {
 /** A practical accessible name: aria-labelledby, aria-label, label, alt, then text. */
 export function accessibleName(node) {
   const by = node.getAttribute('aria-labelledby');
-  if (by) { const t = by.split(/\s+/).map((id) => document.getElementById(id)?.textContent || '').join(' '); if (t.trim()) return squash(t); }
+  if (by) { const t = by.split(/\s+/).map((id) => publicText(document.getElementById(id))).join(' '); if (t.trim()) return squash(t); }
   const label = node.getAttribute('aria-label');
   if (label?.trim()) return squash(label);
   if (node.labels?.length) return squash([...node.labels].map((l) => l.textContent).join(' '));
   const alt = node.getAttribute('alt');
   if (alt?.trim()) return squash(alt);
   if (/^(input|textarea|select)$/i.test(node.tagName)) return squash(node.getAttribute('placeholder') || node.getAttribute('title') || '');
-  const text = node.innerText ?? node.textContent;
+  const text = publicText(node, (n) => n.innerText ?? n.textContent);
   if (text?.trim()) return squash(text);
   return squash(node.getAttribute('title') || '');
 }
@@ -82,7 +83,7 @@ export function nearestHeading(node) {
     // DOCUMENT_POSITION_FOLLOWING (4): node comes after h.
     if (h.compareDocumentPosition(node) & 4) found = h; else break;
   }
-  return found ? squash(found.innerText || found.textContent, 120) : '';
+  return found ? squash(publicText(found, (n) => n.innerText || n.textContent), 120) : '';
 }
 
 export function landmarkOf(node) {

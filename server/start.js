@@ -2,6 +2,7 @@
 // themselves, so nobody has to pass it: which dev server is running, and which
 // port is free for the review server. Kept apart from the commands (bin/) so it
 // can be tested without opening a port.
+import { UsageError } from '../bin/lib.mjs';
 import { createServer } from 'node:net';
 
 // Where dev servers usually listen: Vite, Next/CRA/Remix, Astro, webpack and
@@ -62,9 +63,10 @@ export function chooseOrigin(found) {
 
 /** Can this process listen on 127.0.0.1:<port>? */
 export function portFree(port) {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const s = createServer();
-    s.once('error', () => resolve(false));
+    // Taken is an answer. Not being allowed to listen at all is another problem, and no port fixes it.
+    s.once('error', (e) => (/^(?:EPERM|EACCES)$/.test(e.code) ? reject(new UsageError(`This shell isn't allowed to open a local port (${e.code}). Run the command outside the sandbox, or allow local ports in its settings.`)) : resolve(false)));
     s.listen(port, '127.0.0.1', () => s.close(() => resolve(true)));
   });
 }
@@ -75,7 +77,7 @@ export function portFree(port) {
  */
 export async function freePort(from, { tries = 30, isFree = portFree } = {}) {
   for (let p = from; p < from + tries; p++) if (await isFree(p)) return p;
-  throw new Error(`No free port between ${from} and ${from + tries - 1}. Pass --port.`);
+  throw new UsageError(`No free port between ${from} and ${from + tries - 1}. Pass --port.`);
 }
 
 /** A demo page with the loader line added at serve time (the file on disk is not touched). */

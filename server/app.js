@@ -111,7 +111,7 @@ export function createReviewApp({ name, base, origins = [], config = {}, hosts, 
     // Only pieces `apply` could ever write: no server code, config or tooling files.
     const units = Object.fromEntries(Object.entries(placed.units || {}).filter(([id, u]) => u.copy !== 'no' && !code.has(id) && editTarget(u.file)));
     const keep = (ids) => (ids || []).filter((id) => id in units);
-    const items = (placed.items || []).map((i) => (i.units ? { ...i, units: keep(i.units) } : i));
+    const items = (placed.items || []).map((i) => (i.units ? { ...i, units: keep(i.units), ...(i.couldBe ? { couldBe: i.couldBe.filter((at) => editTarget(at.replace(/:\d+$/, ''))) } : {}) } : i));
     return { ...placed, root: undefined, code: [], items, units, stats: { ...placed.stats, code: 0 } };
   };
   const js = (tag) => tag.replace(/^\s*<script>/, '').replace(/<\/script>\s*$/, '');
@@ -201,7 +201,10 @@ document.head.appendChild(s);
   };
 
   /** Handle one request. `path` is the path relative to the app's mount point. */
-  async function handler(req, res, path = new URL(req.url, 'http://x').pathname) {
+  async function handler(req, res, path) {
+    // Any page can send any address here. `//` is not one, and a throw out of
+    // this function would end the process, with the dev server around it.
+    try { path ??= new URL(req.url, 'http://x').pathname; } catch { return send(res, 400, { error: 'not an address' }); }
     if (allowedHosts && !allowedHosts.has(String(req.headers.host || '').toLowerCase())) {
       return send(res, 403, { error: `host ${req.headers.host || '(none)'} not served here; use ${[...allowedHosts][0]}` });
     }

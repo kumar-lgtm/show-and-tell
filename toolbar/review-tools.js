@@ -7,6 +7,8 @@ import { delivered, sentText } from './native/output.js';
 import { cleanReplay, stepLabel } from '../server/replay.js';
 import { activeProof, revision, roundSnapshot } from '../server/round.js';
 import { jumpPage, keyOf, pageKey, readConfig } from './page-key.js';
+import { answerDrafts } from './answer-drafts.js';
+import { takeKeys } from './listen.js';
 import { reviewerName, reviewerLabel, isMine, isForMe, ownsNote } from './reviewer.js';
 import { openCopyView } from './copy-open.js';
 import { GO_AHEAD } from './replies.js';
@@ -426,8 +428,10 @@ ${keysCSS}
   window.__SAT_SAVE_FAILED__ = err => {
     if (err?.shown) return; // Layout moves says it beside its own Add
     const t = document.createElement('div'); const s = document.createElement('strong');
-    s.textContent = 'Your note was not saved to the review server.';
-    t.append(s, document.createTextNode(' ' + failMessage(statusOf(err)).replace('Your text is kept', 'It is kept on this page').replace('Shorten it and try again.', 'Edit it shorter from its marker to retry.')));
+    const status = statusOf(err), away = !status || status === 404 || status === 408 || status === 429 || status >= 500;
+    s.textContent = away ? 'Not saved yet.' : 'Your note was not saved.';
+    t.append(s, document.createTextNode(' ' + (away ? 'The review server isn’t answering. Your note is kept here and saves when it’s back.'
+      : status === 413 ? 'It is too long. Open it from its marker and make it shorter.' : status === 409 ? 'This project has no room for more notes. Close some first.' : 'The review server refused it. It is kept on this page.')));
     showToast(t, 9000, true);
   };
   window.__SAT_NOT_YOURS__ = a => {
@@ -750,7 +754,9 @@ ${keysCSS}
   const keyboardHint = () => tipFor && document.activeElement === tipFor && tipFor.matches(':focus-visible');
   function tipOver(e) { if (keyboardHint() || e.pointerType === 'touch') return; const b = tipButton(e); if (b && b !== tipFor) showTip(b, false); }
   function tipOut(e) { if (keyboardHint()) return; const b = tipButton(e); if (b && !b.contains(e.relatedTarget)) hideTip(); }
-  function tipFocus(e) { const b = tipButton(e); if (b && b.matches(':focus-visible')) showTip(b, true); }
+  // Focus that a closing panel handed back says nothing new, and a message on screen is what there is to read.
+  let keyAt = 0; addEventListener('keydown', e => { if (e.key === 'Tab' || e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End') keyAt = Date.now(); }, true);
+  function tipFocus(e) { const b = tipButton(e); if (b && b.matches(':focus-visible') && Date.now() - keyAt < 400 && toast.hidden && !noticeRect()) showTip(b, true); }
   addEventListener('scroll', () => {
     if (keyboardHint()) paintTip(tipFor);
     else hideTip();
@@ -877,9 +883,7 @@ ${keysCSS}
     menu.append(document.createElement('hr'));
     if (barTool('Copy feedback')) item(menu, 'markdown', 'Notes as Markdown', proxy('Copy feedback'), { key: keyFor('copy') });
     if (canCopyView) item(menu, 'edit', 'All text', () => { setMore(false); allText(); });
-    const hook = barTool('Send Annotations');
-    if (hook && !hook.disabled && hook.offsetParent !== null) item(menu, 'done', 'Send to webhook', proxy('Send Annotations'));
-    const n = allRows().filter(a => a.here && open_(a) && ownsNote(a)).length;
+    const gone = new Set((native()?.cleared?.() || []).map(String)), n = allRows().filter(a => a.here && open_(a) && ownsNote(a) && !idsOf(a).some(id => gone.has(String(id)))).length;
     // Armed by a first press (the toast says so): the item itself now says the second press clears.
     const armed = armedAt && Date.now() - armedAt < 5000;
     if (barTool('Clear all')) item(menu, 'clear', armed ? `Press again to clear ${n === 1 ? 'your note' : n ? `your ${n} notes` : 'your notes'}` : n ? `Clear my ${n} ${n === 1 ? 'note' : 'notes'}` : 'Clear my notes', proxy('Clear all'), { danger: true });
@@ -903,14 +907,6 @@ ${keysCSS}
       open('variations');
     });
     item(menu, 'keyboard', 'Keyboard', openKeys, { key: keyFor('help') });
-    if(recorder){
-      const info=reviewSurface(), row=document.createElement('div');
-      row.setAttribute('role','presentation');
-      row.style.cssText='font-size:12px;padding:8px 10px;line-height:1.45;opacity:.87';
-      const title=document.createElement('strong');
-      title.textContent=info.name;
-      row.append(title,document.createElement('br'),info.hint);menu.append(row);
-    }
     if (barTool('Settings')) item(menu, 'settings', 'Settings', proxy('Settings', 'settings'));
   }
   function buildSheet() {
@@ -1100,7 +1096,7 @@ ${keysCSS}
       .sk-review-controls [data-review=inbox]::after{animation:none!important}
     }
   `;
-  document.head.append(style);
+  style.dataset.satOurs='';document.head.append(style);
   // Order the history by when each note was last changed.
   // A note reopened in Check the fix (check.js) counts from when it was reopened.
   // A note reworded after it was sent counts from the rewording (revisedAt).
@@ -1196,7 +1192,7 @@ ${keysCSS}
       const notes = new Map(allRows().map(a => [a.id, a]));
       for (const row of panel.querySelectorAll('article[data-annotation]')) {
         const a = notes.get(row.dataset.annotation), status = row.querySelector('.status');
-        if (a && status) status.textContent = statusWord(a);
+        if (a && status) status.textContent = besides(statusWord(a));
       }
     }
   }
@@ -1292,6 +1288,8 @@ ${keysCSS}
   // Site-wide first: a review round spans the link, and an agent's question
   // about /pricing has to reach a reviewer reading /. Falls back to this page
   // alone against a Worker that predates GET /sessions.
+  /** Deleted before the server had it: no answer will ever list it, so it is dropped here. */
+  const forgetAdded = list => { const ids = new Set(list.flatMap(idsOf)); for (const [key, a] of added) if (idsOf(a).some(id => ids.has(id))) added.delete(key); };
   const unsaved = a => { const list = native()?.notes.unsaved?.() || []; return idsOf(a).some(id => list.some(u => u.id === id)); };
   let again = false, refreshVersion = 0;
   async function refresh(quiet = false) {
@@ -1328,7 +1326,7 @@ ${keysCSS}
       if (!quiet) error = '';
       const known = knownIds(listed());
       for (const [key, a] of added) if (idsOf(a).some(id => known.has(id)) || (Date.now() - a.seen > 15000 && !unsaved(a))) added.delete(key);
-    } catch { if (!quiet) error = 'Feedback could not load. Retry when connected.'; }
+    } catch { if (!quiet) error = 'Can’t reach the review server. This is what was here last.'; }
     if (version !== refreshVersion) return;
     loading = false; updateButtons(); if (rows.length) resumeJump();
     if (again) { again = false; setTimeout(() => refresh(true), 0); }
@@ -1410,7 +1408,7 @@ ${keysCSS}
       // Pinned by the page: fixed, or sticky (a scroll-pinned hero whose CTA
       // sits where the bar does stays under it for the whole pinned scroll).
       let el = hit; while (el && el !== document.body && el !== document.documentElement && !/^(fixed|sticky)$/.test(getComputedStyle(el).position)) el = el.parentElement;
-      if (!el || el === document.body || el === document.documentElement) continue;
+      if (!el || el === document.body || el === document.documentElement || el.closest('dialog,[role=dialog],[role=alertdialog]')) continue;
       let w = el.getBoundingClientRect();
       // A widget, not an open modal or a full-height drawer. Inside a big pinned
       // container, what matters is the control itself (a button, a link).
@@ -1496,7 +1494,7 @@ ${keysCSS}
     footer.hidden = false;
     const editing = mode === 'edits';
     panel.classList.toggle('strip', editing && !expanded);
-    ui.el('title').textContent = mode === 'variations' ? 'Try variations' : mode === 'viewport' ? 'Viewport simulator' : mode === 'keys' ? 'Keyboard' : editing ? 'Text edits' : showingWork ? 'Agent activity' : work ? 'Inbox' : 'Feedback inbox';
+    ui.el('title').textContent = mode === 'variations' ? 'Try variations' : mode === 'viewport' ? 'Viewport' : mode === 'keys' ? 'Keyboard' : editing ? 'Text edits' : showingWork ? 'Agent activity' : work ? 'Inbox' : 'Feedback inbox';
     ui.el('count').textContent = '';
     ui.el('count').removeAttribute('title');
     ui.el('close').hidden = editing; ui.el('commit-all').hidden = true; ui.el('all-copy').hidden = !editing || !canCopyView; ui.el('toggle').hidden = true;
@@ -1626,7 +1624,7 @@ ${keysCSS}
   }
   function noteRow(a,editing){
     const row=document.createElement('article');row.className='row';row.dataset.annotation=a.id;
-    const status=document.createElement('span');status.className='status';status.textContent=statusWord(a);
+    const status=document.createElement('span');status.className='status';status.textContent=besides(statusWord(a));
     // Someone else's note is theirs to reword or withdraw: editing it here
     // would put my words under their name.
     // One rule with Mine and Clear all (reviewer.js ownsNote): unsigned is
@@ -1742,11 +1740,10 @@ ${keysCSS}
         // each time with a new row. The keeper puts focus back on this row after
         // every render; the hold covers the gaps between them (F-Answer).
         send(msg).then(hold=>{if(error&&field.isConnected){hold.stop();field.focus();}});},'primary'),button('Cancel',()=>{focused=null;error='';render();}));
-      field.onkeydown=e=>{if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)){e.preventDefault();act2.firstChild.click();}};
+      field.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.altKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();act2.firstChild.click();}};
       row.append(l,field,act2);field.focus();},plan?'ghost':'primary'));
     row.append(actions);return row;
   }
-  const answerDrafts=new Map();
   async function goTo(a) {
     const token = ++jump, from = location.href;
     const destination = jumpPage(a.page, location, project && readConfig().staticPreview === true, readConfig().localHandoff === false);
@@ -1771,7 +1768,7 @@ ${keysCSS}
     catch { /* Still open the page if tab storage is unavailable. */ }
     location.assign(url.href);
   }
-  document.addEventListener('keydown', e => {
+  takeKeys(document, e => {
     if (mode !== 'inbox' || focused || e.key !== 'Enter' || !(e.metaKey || e.ctrlKey) || e.repeat || e.isComposing || typing(e)) return;
     if (!e.composedPath().includes(panel) && e.target !== dock?.querySelector('[data-review=inbox]')) return;
     const submit = footer.querySelector('button[aria-keyshortcuts*="Control+Enter"]');
@@ -2020,14 +2017,18 @@ ${keysCSS}
     footer.hidden = true;
   }
   function editDraft(row,d) { startRowEdit(row,d.id);editor(row,d.to, async text=>{editMode.revise(d.id,text);focused=null;render();},'Save draft'); }
+  const wordDrafts=new Map(); // a rewording typed and not saved, by note: closing the panel keeps it
   function editor(row,value,save,label='Save changes') {
-    row.replaceChildren();const field=document.createElement('textarea');field.id='sk-review-edit-value';field.value=value;
+    const id=focused, done=()=>wordDrafts.delete(id);
+    row.replaceChildren();const field=document.createElement('textarea');field.id='sk-review-edit-value';field.value=wordDrafts.get(id)??value;
+    field.oninput=()=>{if(field.value===value)done();else wordDrafts.set(id,field.value);};
     const l=document.createElement('label');l.htmlFor=field.id;l.textContent='Revised text';row.append(l,field);
-    const actions=document.createElement('div');actions.className='actions';actions.append(button(label,()=>act(()=>save(field.value)),'primary'),button('Cancel',()=>{focused=null;error='';render();}));row.append(actions);field.focus();
+    const actions=document.createElement('div');actions.className='actions';actions.append(button(label,()=>act(async()=>{await save(field.value);done();}),'primary'),button('Cancel',()=>{done();focused=null;error='';render();}));row.append(actions);field.focus();
   }
   function editAnnotation(row,a) {startRowEdit(row,a.id);editor(row,a.edit?.to??a.note??a.comment,async value=>{
+    if(unsaved(a)){await native().notes.edit(String(a.clientId||a.id),value);focused=null;return;} // the server has no such note yet
     const body=a.edit?{edit:{to:value},comment:`Change to: "${value}"`}:a.kind==='placement'||a.kind==='rearrange'?{note:value}:{comment:value};
-    const saved=await request('annotations/'+a.id,'PATCH',a.kind==='feedback'?{...body,offerUndo:true}:body);
+    const saved=await request('annotations/'+a.id,'PATCH',{...body,reviewer:reviewerName()||undefined,...(a.kind==='feedback'?{offerUndo:true}:{})});
     receipt(saved,'Comment edited');
     if(a.edit)editMode?.revise(a.edit.id,value,true);focused=null;
   });}
@@ -2039,7 +2040,8 @@ ${keysCSS}
     startRowEdit(row,a.id);const tools=row.querySelector('.tools');[...tools.querySelectorAll('button')].forEach(b=>{if(b.getAttribute('aria-label')!=='Jump to location')b.hidden=true;});const actions=document.createElement('div');actions.className='actions';row.append(actions);const hint=document.createElement('p');hint.className='hint';
     hint.textContent=sent?'Withdraw this note? The agent will leave it. It stays under Done.':'Delete this note? It was not sent, so the agent never sees it.';
     actions.append(hint,button('Keep note',()=>{focused=null;render();}),button(sent?'Withdraw note':'Delete note',()=>act(async()=>{
-      if(sent)await request(`annotations/${a.id}/withdraw`,'POST',{});
+      if(unsaved(a)){const id=String(a.clientId||a.id);await native().notes.remove(id);forgetAdded([a]);}
+      else if(sent)await request(`annotations/${a.id}/withdraw`,'POST',{reviewer:reviewerName()||undefined});
       else{
         const name=reviewerName();
         const result=await request('annotations/'+a.id+'?undo=offer'+(name?'&reviewer='+encodeURIComponent(name):''),'DELETE');
@@ -2047,10 +2049,12 @@ ${keysCSS}
       }
       editMode?.clearCommitted(a.id,'dismissed');focused=null;}),'ghost'));
   }
+  // Its list is called Not sent yet: the word again on each row only takes room from the note's name.
+  const besides = word => word === 'Not sent' ? '' : word;
   // Done, not Resolved; a note the reviewer took back says so.
   function statusWord(a){
     if(a.status==='resolved')return 'Done';
-    if(a.status==='dismissed')return /^Withdrawn by the reviewer/.test(a.resolution||'')?'Withdrawn':'Set aside';
+    if(a.status==='dismissed')return /^Withdrawn by /.test(a.resolution||'')?'Withdrawn':'Set aside';
     if (connection && activeProof(a)) return 'Check result';
     return liveLabel[liveJob(a)?.status] || (!handoff.contains(a)?'Not sent':'Sent');
   }
@@ -2101,7 +2105,7 @@ ${keysCSS}
     if(mode){open(null);e.stopPropagation();}
   },true);
   document.addEventListener('show-and-tell:route',()=>{if(mode&&!focused&&!saving)render();});
-  return {receipt,offerUndo,say:text=>showToast(document.createTextNode(text),3600),open,refresh,locate,setSession,toggleActivity,showQuestion,added:noteAdded,ingest:payload=>{
+  return {receipt,offerUndo,say:text=>showToast(document.createTextNode(text),3600),open,refresh,locate,setSession,toggleActivity,showQuestion,added:noteAdded,forget:list=>{forgetAdded(list);updateButtons();},ingest:payload=>{
     // A reviewer note the list doesn't have yet counts at once; the fetch below confirms it.
     // Not while one of ours is still unconfirmed: the stream frame carries the
     // server id but no clientId, so it can't be matched to the optimistic copy

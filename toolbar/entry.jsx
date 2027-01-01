@@ -138,9 +138,9 @@ function mountNative() {
     },
     onArranged: (saved) => review?.added(saved),
     onUpdate: () => review?.refresh(),
-    onDelete: () => review?.refresh(),
+    onDelete: (note) => { review?.forget?.([note]); review?.refresh(); },
     // Clear all tombstones my notes; a cleared edit must take its overlay with it.
-    onClear: (list) => { for (const a of list) editMode?.clearCommitted(a.id, "dismissed"); review?.refresh(); },
+    onClear: (list) => { for (const a of list) editMode?.clearCommitted(a.id, "dismissed"); review?.forget?.(list); review?.refresh(); },
   });
   window.__SAT_NATIVE__ = native;
   // Enter and Space open the collapsed bar; Esc closes Settings before the bar (a11y.js).
@@ -350,12 +350,25 @@ function startLayers(sessionId) {
   openStream(sessionId);
 }
 
-function openStream(sessionId) {
+// A browser gives one address six connections, for every tab together. An open
+// stream holds one, so six tabs of an app left none for saving a note. A tab
+// nobody is looking at closes its own, and picks up where it stopped when seen.
+let streamFor = null, lastEvent = "", hiding = 0;
+document.addEventListener("visibilitychange", () => {
+  clearTimeout(hiding);
+  if (document.hidden) hiding = setTimeout(() => { stream?.close(); stream = null; }, 1500);
+  else if (streamFor && !stream) openStream(streamFor, true);
+});
+
+function openStream(sessionId, resume = false) {
   const endpoint = absoluteEndpoint(CONFIG.endpoint);
   if (!endpoint) return;
-  stream?.close();
+  stream?.close(); stream = null;
+  if (streamFor !== sessionId) lastEvent = "";
+  streamFor = sessionId;
+  if (document.hidden) return;
   try {
-    stream = new EventSource(`${endpoint}/sessions/${sessionId}/events`);
+    stream = new EventSource(`${endpoint}/sessions/${sessionId}/events${resume && lastEvent ? `?lastEventId=${encodeURIComponent(lastEvent)}` : ""}`);
     const onFrame = (event) => {
       try {
         const data = JSON.parse(event.data);
@@ -377,6 +390,7 @@ function openStream(sessionId) {
     // older bundle keeps working. Listen to both and handle each change once.
     const seen = new Set();
     const once = (event) => {
+      if (event.lastEventId) lastEvent = event.lastEventId;
       // `lastEventId` is the row's `updated_at`; pairing it with the payload id
       // identifies one change without growing unbounded per annotation.
       const key = `${event.lastEventId || ""}:${event.data}`;

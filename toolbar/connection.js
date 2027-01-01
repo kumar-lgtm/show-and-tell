@@ -54,7 +54,7 @@ export function createConnection({ endpoint, expectedName, recoverSession }) {
       .notice strong { display: block; font-size: 12.5px; font-weight: 600; color: var(--sk-text); }
       .notice .why { margin: 2px 0 0; font-size: 12px; color: var(--sk-text-2); overflow-wrap: anywhere; }
       .notice .iconbtn { flex: none; min-width: 28px; min-height: 28px; }
-      .flag { position: fixed; z-index: ${Z.notice}; width: 14px; height: 14px; padding: 0; border: 0;
+      .flag { position: fixed; z-index: ${Z.notice}; width: 14px; height: 14px; min-width: 0; min-height: 0; padding: 0; border: 0;
         border-radius: 50%; background: #E5484D; box-shadow: 0 0 0 2px #fff, 0 1px 4px rgba(0,0,0,.3);
         cursor: pointer; }
       .flag::before { content: ""; position: absolute; inset: -15px; }

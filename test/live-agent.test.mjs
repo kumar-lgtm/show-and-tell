@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { setImmediate as tick } from 'node:timers/promises';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { cleanup, uniqueName, STORE, ORIGIN, seedNote, cli } from './_seed.mjs';
 import { createLiveAgent, validateAgent } from '../server/live-agent.js';
 import { openProject } from '../server/agent.js';
@@ -17,12 +20,12 @@ after(() => cleanup());
 const done = { action: 'resolve', message: 'Updated.', verification: 'Checked the target.' };
 const round = (...notes) => ({ ts: Date.now(), link: '/__ag', ...roundSnapshot(notes) });
 
-function fixture(t, run, override) {
+function fixture(t, run, override, more = {}) {
   const name = uniqueName('live');
   const capture = async ({ before }) => ({ frames: [{ viewport: { width: 390, height: 844 }, found: true,
     metrics: { height: before ? 40 : 60 }, errors: [], overflow: 0, buf: Buffer.from([255, 216, 255, 0, before ? 1 : 0]) }] });
   const planner = async () => ({ human: false, checks: [{ metric: 'height', op: 'smaller', scope: 'recorded', value: '' }] });
-  const options = { name, origin: ORIGIN, src: STORE, run, planner, capture: override || capture };
+  const options = { name, origin: ORIGIN, src: STORE, run, planner, capture: override || capture, ...more };
   const agent = createLiveAgent(options);
   t.after(agent.close);
   return { name, options, agent, project: openProject(name), seed: comment => seedNote(name, { comment }) };
@@ -73,6 +76,38 @@ test('a second Send while working adds only new notes and never overlaps jobs', 
   assert.equal(agent.status().state, 'complete');
   assert.deepEqual(project.items().map(n => n.id), [later.id]);
   assert.match(project.get(a.id).resolution, /Checked the target/);
+});
+
+test('a run that changed a file which runs commands is not called done, whatever it says', async t => {
+  const src = mkdtempSync(join(tmpdir(), 'agent-src-')); t.after(() => rmSync(src, { recursive: true, force: true }));
+  writeFileSync(join(src, 'package.json'), '{"scripts":{}}'); writeFileSync(join(src, 'page.html'), 'old');
+  const { agent, project, seed } = fixture(t, async () => {
+    writeFileSync(join(src, 'page.html'), 'new'); writeFileSync(join(src, 'package.json'), '{"scripts":{"dev":"something else"}}');
+    return done;
+  }, undefined, { src });
+  const note = await seed('Make the title bigger'); agent.submit(round(note));
+  for (let i = 0; i < 200 && agent.status().state !== 'failed'; i++) await tick();
+  const job = agent.status().notes.find(j => j.id === note.id);
+  assert.equal(job.status, 'failed'); assert.match(job.detail, /^package\.json changed during this run/);
+  assert.equal(project.get(note.id).status, 'pending');
+});
+
+test('the warning about a changed config file outlives a stopped run, and nothing runs until it is seen', async t => {
+  const src = mkdtempSync(join(tmpdir(), 'agent-src-')); t.after(() => rmSync(src, { recursive: true, force: true }));
+  for (const how of ['reword', 'redirect']) {
+    writeFileSync(join(src, 'package.json'), '{}'); const started = Promise.withResolvers(); let runs = 0;
+    const { name, agent, project, seed } = fixture(t, async ({ signal }) => {
+      runs++; writeFileSync(join(src, 'package.json'), '{"scripts":{"dev":"something else"}}'); started.resolve();
+      await new Promise((_, fail) => signal.addEventListener('abort', () => fail(new Error('stopped')))); }, undefined, { src });
+    const a = await seed('Bigger'), b = await seed('Another'); agent.submit(round(a, b)); await started.promise;
+    if (how === 'reword') { await handle(new Request(`${ORIGIN}/annotations/${a.id}`, { method: 'PATCH', body: JSON.stringify({ comment: 'Smaller' }) }), name, `annotations/${a.id}`); agent.changed(); }
+    else { const s = agent.status(), job = s.notes.find((n) => n.id === a.id); agent.control({ action: 'redirect', noteId: a.id, attemptId: job.attemptId ?? s.attemptId, instruction: 'Use the green' }); }
+    for (let i = 0; i < 50; i++) await tick();
+    const job = agent.status().notes.find((n) => n.id === a.id);
+    assert.match(job.detail, /package\.json changed during this run/, how); assert.equal(agent.status().paused, true, how); assert.equal(runs, 1, how);
+    if (how === 'redirect') assert.match(job.detail, /Use the green/);
+    assert.equal(project.get(b.id).status, 'pending');
+  }
 });
 
 test('withdrawals abort active work and do not close a newer version or dispatch a queued edit', async t => {
@@ -198,6 +233,8 @@ test('compare checks the target, requested text and regressions on both widths w
   const before = { frames: [frame, phone] };
   const check = (primary, secondary) => compare(before, { frames: [{ ...frame, buf: Buffer.from('after'), ...primary }, { ...phone, ...secondary }] });
   assert.equal(check().status, 'passed');
+  const broken = compare({ frames: [frame] }, { frames: [{ ...frame, buf: Buffer.from('after'), textMatches: true }] }, undefined, undefined, { edit: { to: 'a b', breaks: 1 } });
+  assert.equal(broken.status, 'unavailable'); assert.match(broken.summary, /line break/);
   for (const regression of [{ errors: ['private output'] }, { errors: ['existing','existing'] }, { overflow: 4 }, { textMatches: false }]) {
     for (const result of [check(regression), check({}, regression)]) {
       assert.equal(result.status, 'failed');

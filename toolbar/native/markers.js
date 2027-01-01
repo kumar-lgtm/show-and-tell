@@ -9,7 +9,7 @@
 import { h } from './dom.js';
 import { noteHints, pickTarget } from '../../server/target.js';
 import { groupMatches } from '../reference.js';
-import { MARKER, TOUCH, noteElement, onScreen, recordVisible } from '../ui.js';
+import { MARKER, TOUCH, noteElement, lost, onScreen, recordVisible, scheduleMarkers, shownInPage } from '../ui.js';
 import { hasThree, threeFrame } from '../three.js';
 import { partOf, surfaceFrame, partPlace } from '../surface.js';
 import { onPage, pageRect, recordPath } from '../selector.js';
@@ -176,6 +176,11 @@ export function createMarkers({ root, flow, outline, belongs, isMine, nameOf, on
       if (note.reviewContext?.group || recordPath(note.elementPath)) {
         el.hidden = !recordVisible(target) || !groupMatches(note,target);
         if (el.hidden) continue;
+      } else {
+        // A dialog that has closed, a notice that went: its marker goes with it, and comes back with it.
+        el.hidden = target ? !shownInPage(target) : false;
+        if (lost(note, target)) el.hidden = true;
+        if (el.hidden) continue;
       }
       const spot = pinnedSpot(pinnedAt(note, target), taken, view, room);
       taken.push(spot);
@@ -184,7 +189,7 @@ export function createMarkers({ root, flow, outline, belongs, isMine, nameOf, on
   }
 
   // A film moves on, a game stops, a window crosses a width: which notes belong changes with no note changing.
-  const timer = setInterval(() => { if (page.hidden) return; if (keyNow() !== key) render(); else settle(); }, 500);
+  const timer = setInterval(() => { if (page.hidden) return; if (keyNow() !== key) render(); else settle(); scheduleMarkers(); }, 500); // what moved with no scroll or resize: a banner in a scroller, a frame
   for (const e of ['show-and-tell:moment', 'show-and-tell:insets']) document.addEventListener(e, () => { if (keyNow() !== key) render(); });
   addEventListener('resize', () => render());
   flow.on((s, was) => { if (s.open !== was.open || s.markers !== was.markers) render(); if (s.composing && !was.composing) unlook(); });

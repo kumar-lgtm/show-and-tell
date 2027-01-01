@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Local-only, same-origin prototype. All review data stays in .prototype-data.
+import '../bin/needs-node.mjs';
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -25,7 +26,8 @@ server.on('error',e=>{console.error(e.code==='EADDRINUSE'?`Port ${port} is alrea
 server.listen(port,'127.0.0.1',()=>{
   console.log(`Show and tell demo (Fieldnote pricing): ${origin}`);
   console.log(`Notes: ${process.env.SHOW_AND_TELL_STORE}`);
-  console.log(`Agent: node bin/show-and-tell.mjs feedback ${name} list --src example`);
+  const q = (p) => `'${p.replace(/'/g, `'\\''`)}'`;
+  console.log(`Agent: SHOW_AND_TELL_STORE=${q(process.env.SHOW_AND_TELL_STORE)} node ${q(resolve(root,'bin/show-and-tell.mjs'))} feedback ${name} list --src ${q(resolve(root,'example'))}`);
   if (!process.env.SHOW_AND_TELL_TRANSCRIBE_URL) console.log('Transcription: built in. The local speech model starts the first time you open Talk.');
 });
 const stop=()=>{server.closeAllConnections();server.close(()=>process.exit(0));};

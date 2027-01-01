@@ -137,7 +137,7 @@ export function attachInteraction(note) {
 export function createRecorder({endpoint,usePage,comment,say}) {
   let host,box,cancel=()=>{},returnFocus,owner;
   function show(...children){
-    box.replaceChildren(...children);
+    box.replaceChildren(...children.filter(Boolean));
     box.hidden=false;
     box.querySelector('button')?.focus({preventScroll:true});
   }
@@ -330,8 +330,8 @@ export function createRecorder({endpoint,usePage,comment,say}) {
       h('div',{},button('Start preview',()=>start('preview'),'go')),
       document.querySelector('canvas') && h('p',{},'For 3D or games, include canvas pixels. Overlays may hide content that this captures.'),
       document.querySelector('canvas') && button('Record canvas',()=>start('canvas')),
-      h('p',{},'Keep the last 5 seconds in memory while you use the page. Stops after one minute or when you leave.'),
-      h('div',{},button('Roll layout',()=>start('preview',true)),document.querySelector('canvas') && button('Roll canvas',()=>start('canvas',true))),
+      h('p',{},'For a moment you can’t predict: use the page, and only the last 5 seconds stay in memory. Stops after one minute or when you leave.'),
+      h('div',{},button('Keep last 5 seconds',()=>start('preview',true)),document.querySelector('canvas') ? button('Keep last 5 seconds of canvas',()=>start('canvas',true)) : ''),
       navigator.mediaDevices?.getDisplayMedia && h('p',{},'For full detail, choose this tab only. Everything visible on the tab you select may be recorded, including private information.'),
       navigator.mediaDevices?.getDisplayMedia && button('Capture tab',()=>start('tab')));
   }

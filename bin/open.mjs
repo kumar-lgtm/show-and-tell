@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, extname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseArgs, UsageError, DEFAULT_PORT, portArg, exitOnUsage, assertSlug } from './lib.mjs';
+import { kit, quoted, parseArgs, UsageError, DEFAULT_PORT, portArg, exitOnUsage, assertSlug } from './lib.mjs';
 import { loaderGate, sanitizeName } from '../server/loader-tag.js';
 import { listServers } from '../server/registry.js';
 import { freePort, portFree } from '../server/start.js';
@@ -34,7 +34,7 @@ if (process.argv.slice(2).some((a) => a === '--help' || a === '-h')) { console.l
 
 let args, target, game, player, playerOn, name, src, pagePort, reviewPort;
 try {
-  args = parseArgs(process.argv.slice(2), {});
+  args = parseArgs(process.argv.slice(2), { value: ['agent', 'build', 'name', 'port', 'src'] });
   if (!args._[0]) throw new UsageError(USAGE);
   target = resolve(args._[0]);
   if (!existsSync(target)) throw new UsageError(`${target} does not exist.`);
@@ -89,7 +89,7 @@ function review() {
       ...(game ? ['  Review      Play. When something is off, press ` (left of 1) or click the toolbar: the game stops there.', '              Point at it and say what should change. Press ` again to play on.']
         : ['  Review      Space plays, the arrows step a frame, [ and ] jump between cuts, I and O mark a part.', '              Click the toolbar, point at the picture and say what should change. Open Inbox to send.']),
       args.agent ? `  ${provider(args.agent).label.padEnd(12)}Send allows edits in ${shown(src)}.${typeof args.build === 'string' ? ` Then it runs: ${args.build}` : ' It can’t render: pass --build "<command>" to see its changes.'}`
-        : `  Read notes  show-and-tell feedback ${name} wait --src ${shown(src)}`,
+        : `  Read notes  ${kit()} feedback ${name} wait --src ${quoted(shown(src))}`,
       '  Stop        Ctrl+C',
       '',
     ].join('\n'));

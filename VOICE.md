@@ -3,13 +3,13 @@
 Two ways to speak feedback:
 
 - **Dictate a note:** open a normal comment or reply, tap its microphone, start, speak and stop. Review the inserted text and save the note normally.
-- **Talk and point:** open **More → microphone**, start recording and speak. Feedback starts in General. In **Point**, click an element or drag a region to anchor the next words. **General** or **Esc** returns to page-level feedback. **Interact** uses the page without choosing targets.
+- **Talk and point:** press **V** or open **Talk**, start recording and speak. Feedback starts in General. In **Point**, click an element or drag a region to anchor the next words. **General** or **Esc** returns to page-level feedback. **Interact** uses the page without choosing targets.
 
 After Stop, review the transcript. Edit each passage, choose its target, split at the caret or remove it. Save feedback creates ordinary notes for the existing agent CLI/MCP loop. A JSON manifest is also downloadable. Audio is used for transcription and is not attached to saved notes.
 
 ## Run locally
 
-Node 22.5+, pnpm and a browser with microphone recording are required. The toolbar bundle is checked in; building it requires the existing development dependencies.
+Node 22.13+, pnpm and a browser with microphone recording are required. The toolbar bundle is checked in; building it requires the existing development dependencies.
 
 ```bash
 pnpm install

@@ -19,7 +19,7 @@
 import { readFileSync, writeFileSync, existsSync, statSync, unlinkSync } from 'node:fs';
 import { join, resolve, extname, basename, dirname } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { parseArgs, DEFAULT_PORT, portArg, UsageError, exitOnUsage } from './lib.mjs';
+import { kit, quoted, parseArgs, DEFAULT_PORT, portArg, UsageError, exitOnUsage } from './lib.mjs';
 import { beforeScripts, loaderGate, loaderUrl as loaderUrlFor } from '../server/loader-tag.js';
 import { projectRoot } from '../server/project-name.js';
 import { reviewName, identityNote } from '../server/review-identity.js';
@@ -33,7 +33,7 @@ const USAGE = `usage: show-and-tell install <project dir | file> [--port ${DEFAU
 if (process.argv.slice(2).some((a) => a === '--help' || a === '-h')) { console.log(USAGE); process.exit(0); }
 let args, port;
 try {
-  args = parseArgs(process.argv.slice(2), { boolean: ['remove', 'check', 'storybook', 'game'] });
+  args = parseArgs(process.argv.slice(2), { boolean: ['remove', 'check', 'storybook', 'game'], value: ['name', 'port'] });
   port = portArg(args.port, DEFAULT_PORT);
 } catch (e) { exitOnUsage(e); }
 const target = resolve(args._[0] || '.');
@@ -75,7 +75,12 @@ try { file = findFile(target); } catch (e) { exitOnUsage(e); }
 const ext = extname(file);
 const storybook = basename(file) === 'preview-head.html';
 const jsx = ['.tsx', '.jsx', '.js', '.ts'].includes(ext);
-let src = created ? '' : readFileSync(file, 'utf8');
+const bytes = created ? Buffer.alloc(0) : readFileSync(file);
+if (bytes.includes(0)) { console.error(`${file} is not plain text (UTF-16?). Save it as UTF-8 first; nothing was changed.`); process.exit(2); }
+// An older page can be in Windows-1252 or Latin-1. Read as UTF-8 its é is lost, and
+// writing it back loses it for good: such a file goes through byte for byte.
+const encoding = Buffer.from(bytes.toString('utf8'), 'utf8').equals(bytes) ? 'utf8' : 'latin1', dash = encoding === 'utf8' ? '—' : '-';
+let src = bytes.toString(encoding);
 const root = projectRoot(statSync(target).isFile() ? dirname(target) : target);
 
 const strip = (text) => stripLoader(text, file);
@@ -92,7 +97,7 @@ if (args.remove) {
   if (clean === src) { console.log(`Nothing to remove in ${file}`); process.exit(0); }
   // Delete only a file the installer created; a file that was empty before install stays (empty).
   if (src.includes(CREATED) && !clean.trim()) { unlinkSync(file); console.log(`Removed the review loader (and ${file}, which install created)`); process.exit(0); }
-  writeFileSync(file, clean);
+  writeFileSync(file, clean, encoding);
   removeCommitFilter(file);
   console.log(`Removed the review loader from ${file}`);
   process.exit(0);
@@ -104,7 +109,11 @@ const anchor = jsx ? '</body>' : '</head>';
 // preview-head.html is a fragment Storybook puts into the preview's <head>: the block goes at its end.
 // A game's pause has to be there before the game's own scripts, so its block goes first in <head>.
 const opening = args.game && !jsx && !storybook ? /<head(?:\s[^>]*)?>/i.exec(clean) : null;
-const fallback = storybook ? clean.length : clean.lastIndexOf(anchor);
+// </HEAD> is a head too, and a page may leave it out: then right after <html> or the doctype.
+const last = (re) => [...clean.matchAll(re)].at(-1)?.index ?? -1;
+const top = () => { const m = /<html(?:\s[^>]*)?>/i.exec(clean) || /<!doctype[^>]*>/i.exec(clean); return m ? m.index + m[0].length : 0; };
+const end = jsx || ext === '.astro' ? clean.lastIndexOf(anchor) : last(/<\/head\s*>/gi);
+const fallback = storybook ? clean.length : end < 0 && /^\.html?$/i.test(ext) ? top() : end;
 const at = opening ? opening.index + opening[0].length : jsx ? fallback : beforeScripts(clean, fallback);
 if (at < 0) { console.error(`${file}: no ${anchor} to insert before. Pass the file that renders it.`); process.exit(2); }
 const lineStart = clean.lastIndexOf('\n', at) + 1;
@@ -117,14 +126,14 @@ const made = created ? ` · ${CREATED}` : '';
 const astro = ext === '.astro' ? ' is:inline' : '';
 const lines = jsx
   ? [
-      `${inner}{/* ${START} — local review toolbar; remove before committing${made} */}`,
+      `${inner}{/* ${START} ${dash} local review toolbar; remove before committing${made} */}`,
       // Inline, not <script src>: a server-component layout can't pass onError,
       // and this is the same gated snippet (offline pill included) as HTML.
       `${inner}{process.env.NODE_ENV === "development" && <script dangerouslySetInnerHTML={{ __html: ${JSON.stringify(gate)} }} />}`,
       `${inner}{/* ${END} */}`,
     ]
   : [
-      `${inner}<!-- ${START} — local review toolbar; remove before committing${made} -->`,
+      `${inner}<!-- ${START} ${dash} local review toolbar; remove before committing${made} -->`,
       `${inner}<script${astro}>${gate}</script>`,
       `${inner}<!-- ${END} -->`,
     ];
@@ -139,7 +148,7 @@ const next = leads
   : clean.slice(0, at) + lines.map((l) => l.trim()).join('') + clean.slice(at);
 // Guard: the only change is our block.
 if (strip(next) !== clean) throw new Error('Unexpected mutation — aborting without writing');
-writeFileSync(file, next);
+writeFileSync(file, next, encoding);
 
 let tracked = false;
 try { execFileSync('git', ['-C', resolve(file, '..'), 'ls-files', '--error-unmatch', basename(file)], { stdio: 'ignore' }); tracked = true; } catch {}
@@ -159,4 +168,4 @@ if (running && running.name !== name) console.log(`⚠ The review server on port
 else if (running) console.log(`Review server for "${name}" is already running on ${port}.`);
 if (storybook) console.log(`Storybook: start the server with --framed --route-key id (stories share /iframe.html; ?id= names the story).`);
 // Not when it is already running for this project: "already running" and "start it" in one breath read as a contradiction.
-if (!running || running.name !== name) console.log(`Start the review server for this page with: show-and-tell serve --name ${name}${port !== DEFAULT_PORT ? ` --port ${port}` : ''} --origin <your dev server's origin>`);
+if (!running || running.name !== name) console.log(`Start the review server for this page with: ${kit()} serve --name ${name}${port !== DEFAULT_PORT ? ` --port ${port}` : ''} --origin <your dev server's origin>`);

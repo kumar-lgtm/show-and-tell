@@ -45,7 +45,7 @@ test('a target is found in its own component or frame, or not at all', {
   other = far.origin;
   const main = await serve((req, res) => {
     if (req.url.startsWith('/__review/')) return app.handler(req, res, new URL(req.url, 'http://x').pathname.slice('/__review'.length));
-    if (req.url === '/toolbar/selector.js' || req.url === '/server/target.js') { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(readFileSync(new URL('..' + req.url, import.meta.url))); }
+    if (['/toolbar/selector.js', '/toolbar/private.js', '/server/target.js'].includes(req.url)) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(readFileSync(new URL('..' + req.url, import.meta.url))); }
     html(res, req.url === '/frame' ? FRAME : req.url === '/nested' ? NESTED : PAGE(other));
   });
   const { origin } = main, name = uniqueName('target-scope');

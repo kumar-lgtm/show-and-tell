@@ -8,12 +8,12 @@
 // Notes land in the same store as `serve`, so `show-and-tell feedback <name>`
 // reads them unchanged. No `install` line is needed: the proxy adds the loader.
 import { spawn, spawnSync } from 'node:child_process';
-import { parseArgs, assertSlug, portArg, originArg, exitOnUsage } from './lib.mjs';
+import { kit, srcArg, flags, assertSlug, portArg, originArg, exitOnUsage } from './lib.mjs';
 import { createShareProxy, generateKey, KEY_PARAM } from '../server/proxy.js';
 import { registerServer } from '../server/registry.js';
 
 const DEFAULT_SHARE_PORT = 55940;
-const args = parseArgs(process.argv.slice(2), { boolean: ['route-hash'] });
+const args = flags({ boolean: ['route-hash', 'framed', 'tunnel'], value: ['key', 'name', 'origin', 'port', 'route-key', 'src'] });
 const wantsHelp = args.help || args.h || process.argv.includes('-h');
 if (wantsHelp || !args.origin || !args.name) {
   (wantsHelp ? console.log : console.error)('usage: show-and-tell share --origin http://localhost:5173 --name <slug> [--port 55940] [--tunnel] [--key <token>] [--framed] [--route-key id] [--route-hash] [--src <dir>]');
@@ -31,7 +31,7 @@ const routeKey = typeof args['route-key'] === 'string' ? (args['route-key'] === 
 const config = { ...(args.framed === true ? { framed: true } : {}), ...(routeKey ? { routeKey } : {}), ...(args['route-hash'] === true ? { routeHash: true } : {}) };
 
 // The project's source folder, for All text and the stale-page check (default: the current directory).
-const src = typeof args.src === 'string' ? args.src : process.cwd();
+let src; try { src = srcArg(args.src) ?? process.cwd(); } catch (e) { exitOnUsage(e); }
 const { server, target, close } = createShareProxy({ target: origin, name, key, config, src, voiceLocal: true });
 const local = `http://127.0.0.1:${port}`;
 const link = (origin) => `${origin}/?${KEY_PARAM}=${encodeURIComponent(key)}`;
@@ -61,7 +61,7 @@ server.listen(port, '127.0.0.1', () => {
   console.log('copy from files under --src (not code strings or paths). The key is the only protection. Stop `share`');
   console.log('(Ctrl-C) as soon as the review round is done.');
   console.log('');
-  console.log(`feedback → show-and-tell feedback ${name} list`);
+  console.log(`feedback → ${kit()} feedback ${name} list`);
   if (args.tunnel) startTunnel(); else printOtherTunnels();
 });
 

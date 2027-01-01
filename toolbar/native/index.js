@@ -100,10 +100,10 @@ export function createNative({ endpoint, belongs = () => true, contextFor, copy 
       const { page: on, ...fields } = storable(about);
       const note = { ...fields, id: newId(), kind: 'feedback', comment, timestamp: Date.now(), reviewer: reviewerName() || undefined };
       onAdd(note, { el: about.targetElement, spot }); // the film, the game and the viewport add theirs to the same object before it is sent
-      notes.add(note, on);
+      notes.add(note, on).then((saved) => { if (!saved && notes.loose(note.id)) say('Keep this tab open. The server does not have this note yet, and the browser has no room to keep it.'); });
       tell('note.added', note);
     },
-    async onSave(note, comment) { const saved = await notes.edit(note.id, comment); onUpdate(saved); tell('note.changed', saved); },
+    async onSave(note, comment) { const saved = await notes.edit(note.id, comment, null, note); onUpdate(saved); tell('note.changed', saved); },
     async onDelete(note) { await notes.remove(note.id); onDelete(note); tell('note.deleted', note); },
     onInbox: () => window.__SAT_REVIEW__?.open('inbox'),
   });
@@ -197,7 +197,7 @@ export function createNative({ endpoint, belongs = () => true, contextFor, copy 
   }
   async function copyNotes() {
     const list = here().filter(belongs), hidden = away().length;
-    if (!list.length) { say(`No notes on this page to copy.${hidden ? ` Settings can show ${hidden === 1 ? '1 cleared note' : hidden + ' cleared notes'} again.` : ''}`); return; }
+    if (!list.length) { say(`No notes ${notes.list().length > hidden ? 'at this screen size' : 'on this page'} to copy.${hidden ? ` Settings can show ${hidden === 1 ? '1 cleared note' : hidden + ' cleared notes'} again.` : ''}`); return; }
     if (!await copyText(toMarkdown(list, { url: location.href, nameOf: (n) => reviewerLabel(n.reviewer) || '', detail: flow.state.detail }))) { say('The browser did not allow copying.'); return; }
     say(copiedText(list.length, wentOut(list)));
   }
@@ -208,7 +208,7 @@ export function createNative({ endpoint, belongs = () => true, contextFor, copy 
     return n;
   }
   function restore() { const list = away(); cleared.restore(list); redraw(); return list.length; }
-  addEventListener('storage', () => { cleared.reload(); redraw(); }); // cleared or restored in another tab
+  addEventListener('storage', () => { cleared.reload(); notes.follow(); redraw(); }); // cleared, restored, sent or taken back in another tab
   const bar = createBar({ root, flow, tools: [
     { id: 'page', label: 'Use the page', key: 'Hold Space', icon: 'hand', on: (s) => s.usePage, press: () => flow.set({ usePage: !flow.state.usePage }) },
     { id: 'layout', label: 'Layout mode', icon: 'layout', on: (s) => s.arranging, press: () => (flow.state.arranging ? stopArrange() : startArrange()) },
@@ -291,6 +291,8 @@ export function createNative({ endpoint, belongs = () => true, contextFor, copy 
     if (picker.drawing) { picker.cancel(); return; }
     if (flow.state.composing) { if (!closeNote()) composer.close(); return; }
     if (flow.state.settings) { flow.set({ settings: false }); return; }
+    // Back to commenting, as from Edit text. Tweaks not saved yet are kept.
+    if (window.__SAT_TWEAK__?.active && !flow.state.peek && [null, 'tweak'].includes(slotFront())) { window.__SAT_TWEAK__.toggle(false); focusMode(); return; }
     if (flow.state.open && !elsewhere() && !slotFront()) bar.button('exit').click();
   }, false);
 
@@ -339,5 +341,7 @@ export function createNative({ endpoint, belongs = () => true, contextFor, copy 
     get arranging() { return flow.state.arranging; },
     get usingPage() { return flow.state.usePage || flow.state.peek; },
     count: () => notes.list().filter(isOpen).length,
+    /** Ids of the notes put out of sight after a copy or a send. */
+    cleared: () => away().flatMap((n) => [n.id, n.clientId].filter(Boolean)),
   };
 }

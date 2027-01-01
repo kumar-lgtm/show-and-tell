@@ -40,25 +40,20 @@ function observeDrawing(w) {
     w.requestAnimationFrame = function (callback) {
       if (typeof callback !== 'function') return frame(callback);
       let loop = loops.get(callback);
-      if (!loop) loops.set(callback, loop = { offset: 0 });
+      if (!loop) loops.set(callback, loop = {});
       if (active === loop) loop.repeat = true;
       const ticket = { loop, next: null };
       ticket.run = function (time) {
         if (paused(loop)) {
           ticket.next = null;
-          if (loop.since == null) loop.since = time;
           waiting.set(ticket.id, ticket);
           return;
-        }
-        if (loop.since != null) {
-          loop.offset += time - loop.since;
-          loop.since = null;
         }
         waiting.delete(ticket.id);
         active = loop;
         loop.canvas = null;
         loop.mixed = false;
-        try { callback.call(w, time - loop.offset); } finally { active = null; }
+        try { callback.call(w, time); } finally { active = null; }
       };
       ticket.id = frame(ticket.run);
       return ticket.id;
@@ -68,7 +63,6 @@ function observeDrawing(w) {
       if (ticket) {
         waiting.delete(id);
         if (ticket.next != null) cancel(ticket.next);
-        ticket.loop.since = null;
       } else cancel(id);
     };
   }

@@ -15,6 +15,7 @@ const LAYOUT_KINDS = new Set(["placement", "rearrange"]);
  * would be silently marked as already handled. Same trap as `sk-replyseen_`.
  */
 import { createHost } from "./ui.js";
+import { reviewerName } from "./reviewer.js";
 
 const ASKED = "sk-layoutasked_";
 
@@ -259,7 +260,7 @@ export function createLayoutIntent({ endpoint }) {
     ui.el("remove").disabled = true;
     ui.el("nav").textContent = "Removing…";
     try {
-      const res = await fetch(`${endpoint}/annotations/${id}/withdraw`, { method: "POST" });
+      const res = await fetch(`${endpoint}/annotations/${id}/withdraw`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reviewer: reviewerName() || undefined }) });
       if (!res.ok) throw new Error(String(res.status));
       markAsked(id);
       queue.delete(id);
@@ -284,7 +285,7 @@ export function createLayoutIntent({ endpoint }) {
         headers: { "Content-Type": "application/json" },
         // `note`, never `comment` — see the header. `intent` is the reviewer's
         // pick replacing the hardcoded "change" every layout annotation carries.
-        body: JSON.stringify({ note, intent: chosen }),
+        body: JSON.stringify({ note, intent: chosen, reviewer: reviewerName() || undefined }),
       });
       if (!res.ok) throw new Error(String(res.status));
       markAsked(id);

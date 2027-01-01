@@ -27,7 +27,10 @@ function elapsedMs(pid) {
   } catch { return null; }
 }
 
-function alive(rec) {
+/** As alive(), but only when the start time could be read and fits. For anything worse than listing it: process numbers get used again. */
+export const surelyAlive = (rec) => rec?.pid > 1 && Number.isFinite(Date.parse(rec.startedAt)) && alive(rec) && elapsedMs(rec.pid) != null;
+
+export function alive(rec) {
   const pid = rec?.pid;
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try { process.kill(pid, 0); } catch (e) { if (e.code !== 'EPERM') return false; }

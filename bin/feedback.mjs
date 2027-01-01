@@ -39,7 +39,8 @@
 // exist) rather than reporting "no feedback" for a typo; `annotate --create`
 // is the one way to start a store from here.
 import { resolve } from 'node:path';
-import { parseArgs, positiveNumber, UsageError, assertSlug, STORE } from './lib.mjs';
+import { srcArg } from './lib.mjs';
+import { flags, positiveNumber, UsageError, assertSlug, STORE } from './lib.mjs';
 import { openProject, unknownProject, projects, isOpen, SEVERITIES } from '../server/agent.js';
 import { defaultName, projectRoot } from '../server/project-name.js';
 import { knownIdentity, isClaimed } from '../server/review-identity.js';
@@ -73,7 +74,7 @@ for (const to of ['log', 'error']) { const print = console[to].bind(console); co
 if (process.argv.slice(2).some((a) => a === '--help' || a === '-h')) { console.log(USAGE); process.exit(0); }
 
 // Switches never take a value, so `--yes abc` keeps abc as a positional.
-const args = parseArgs(process.argv.slice(2), { boolean: ['all', 'sent', 'replace', 'yes', 'github', 'agent', 'create', 'same-target', 'shot', 'plan', 'before', 'after', 'anyway', 'human'], repeat: ['goal'] });
+const args = flags({ boolean: ['all', 'sent', 'replace', 'yes', 'github', 'agent', 'create', 'same-target', 'shot', 'plan', 'before', 'after', 'anyway', 'human'], repeat: ['goal'], value: ['by', 'create', 'format', 'include-code', 'include-shared', 'label', 'plan-with', 'pr', 'replace', 'repo', 'severity', 'shot-file', 'src', 'suggest-text', 'suggest-tweak', 'timeout', 'title', 'selector'] });
 // In a project's own folder the name can be left out: `feedback wait`,
 // `feedback resolve <id> "…"`. It is the name `start` and `install` give the
 // project, used only when notes exist under it. A folder that was never given one
@@ -101,7 +102,7 @@ try {
   }
   assertSlug(rawName);
   if (!COMMANDS.has(cmd)) throw usage(`unknown command "${cmd}".`);
-  if (typeof args.src === 'boolean') throw usage('--src needs a directory.');
+  srcArg(args.src);
   const timeout = cmd === 'wait' ? positiveNumber(args.timeout, 'timeout', 3600) : undefined;
 
   const p = openProject(rawName, { src: args.src });

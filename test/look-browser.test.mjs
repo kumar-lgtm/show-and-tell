@@ -253,7 +253,7 @@ test('round-6 look', {
       assert.equal(guard.font, guard.skFont, 'the notice’s font');
       assert.equal(guard.size, '12px');
       await p.evaluate(() => window.__SAT_SAVE_FAILED__({ status: 0 }));
-      await toast.getByText('Your note was not saved to the review server.').waitFor();
+      await toast.getByText('Not saved yet.', { exact: true }).waitFor();
       const failed = await look();
       assert.equal(failed.strong, light ? 'rgb(197, 48, 48)' : 'rgb(223, 137, 137)', 'a failed save stays red');
       assert.ok(await host.count(), 'the toast is ours');

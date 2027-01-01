@@ -412,7 +412,8 @@ function pageItem(sec, item) {
     if (u.path) parts.push(monoBlock(u.path));
     if (shown.length > 1) parts.push(`${shown.length} pieces in the source`);
     if (units.length > shown.length) parts.push(`Same text in ${plural(units.length - shown.length, 'other place')}`);
-  } else { const w = el('span', 'detail warn', 'Can’t place in the source; saves as a find-and-replace note'); parts.push(w); }
+  } else if (item.couldBe) { parts.push(el('span', 'detail warn', `The same words are in ${item.couldBe.length > 2 ? 'several places' : 'two places'}. Your agent picks the one on this page.`)); for (const at of item.couldBe) parts.push(monoBlock(at)); }
+  else { const w = el('span', 'detail warn', 'Can’t place in the source; saves as a find-and-replace note'); parts.push(w); }
   if (item.count > 1) parts.push(`${item.count}× on the page`);
   const unseen = item.type === 'attr' || item.visibility === 'meta' || item.visibility === 'hidden';
   return addItem(sec, {
@@ -892,7 +893,7 @@ function unitPayload(u) {
 
 let checks = new Map(); // key → {status, reason}
 async function check(list) {
-  checks = new Map(list.filter(([k]) => meta.get(k).kind === 'free').map(([k]) => [k, { status: 'cant', reason: 'not found in the source' }]));
+  checks = new Map(list.filter(([k]) => meta.get(k).kind === 'free').map(([k]) => [k, { status: 'cant', reason: meta.get(k).item?.couldBe ? 'the same words are in more than one place' : 'not found in the source' }]));
   const units = list.filter(([k]) => meta.get(k).kind === 'unit');
   if (!units.length) return;
   try {
@@ -1050,7 +1051,7 @@ async function save() {
         const note = noteFor(key, to);
         let r;
         if (live && prior.kind === note.kind) {
-          r = await api(`annotations/${prior.annotationId}`, { method: 'PATCH', body: JSON.stringify(note.kind === 'copy' ? { copy: { to }, comment: note.comment } : { edit: { to: note.edit.to }, comment: note.comment }) });
+          r = await api(`annotations/${prior.annotationId}`, { method: 'PATCH', body: JSON.stringify({ ...(note.kind === 'copy' ? { copy: { to } } : { edit: { to: note.edit.to } }), comment: note.comment, ...(snap.reviewer ? { reviewer: snap.reviewer } : {}) }) });
         } else {
           r = await api(`sessions/${sid}/annotations`, { method: 'POST', body: JSON.stringify(note) });
         }

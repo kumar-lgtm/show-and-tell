@@ -199,7 +199,9 @@ test('All text opens from the Edit text panel; edits reviewed and saved as copy 
   await put(view, 'Posting since 2011.', 'Posting since 2012.');
   for (let i = 0; i < 80 && !open().length; i++) await new Promise((r) => setTimeout(r, 75));
   const theirs = open()[0], path = `annotations/${theirs.id}`;
-  await handle(new Request(`http://x/${path}`, { method: 'PATCH', body: JSON.stringify({ copy: { to: 'Posting since forever.' } }) }), name, path, { remote: true });
+  const visitor = (reviewer) => handle(new Request(`http://x/${path}`, { method: 'PATCH', body: JSON.stringify({ copy: { to: 'Posting since forever.' }, reviewer }) }), name, path, { remote: true });
+  if (theirs.reviewer) assert.equal((await visitor()).status, 403, 'not without saying whose it is');
+  assert.equal((await visitor(theirs.reviewer)).status, 200);
   const second = await context.newPage(); await second.goto(view.url()); await second.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('agk-copy-drafts')).forEach((k) => localStorage.removeItem(k))); await second.reload();
   await second.waitForFunction(() => window.__COPY_VIEW__?.ready && /Posting since forever\./.test(document.querySelector('#doc').innerText));
   await openProject(name, { src: dir }).act('dismiss', theirs.id, 'not now');

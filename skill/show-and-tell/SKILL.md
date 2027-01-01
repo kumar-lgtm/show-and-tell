@@ -29,7 +29,7 @@ st() { node --no-warnings "$KIT/bin/show-and-tell.mjs" "$@"; }   # a function, n
 S="$KIT/skill/show-and-tell/scripts"
 ```
 
-- Node 22.5+ (`node:sqlite`); optionally `rg` for `find: file:line` pointers. Nothing to install: the toolbar ships prebuilt in `$KIT/dist/`. If `st --help` fails, check `node --version`.
+- Node 22.13+ (`node:sqlite`); optionally `rg` for `find: file:line` pointers. Nothing to install: the toolbar ships prebuilt in `$KIT/dist/`. If `st --help` fails, check `node --version`.
 - `<name>` is a stable `[a-z0-9-]` slug per project (e.g. `acme-site`). Reuse it every round.
 - Run the kit from a clean checkout of its default branch. Edit the project under review wherever its own rules say; point `--src` at it.
 - The review server, voice bridge and kit tests bind local ports, and `serve` writes `~/.show-and-tell/` by default, or the directory set in `SHOW_AND_TELL_STORE`. If your sandbox blocks local ports or writes there, run the servers in the background with that lifted; `feedback list`/`json` write a read receipt to the store, so they can need it too (a "readonly database" error is that). `st servers` only reads the store, so it works where `curl` to localhost can't.

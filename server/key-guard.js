@@ -8,9 +8,16 @@
 //   - a review command is stopped there, press and release, before the page;
 //   - a key typed into a note has to reach the note's own handlers, so it can't be
 //     stopped. `hide(event)` lets it travel and has the page's listeners skip it.
-//     For that, global key listeners the page adds from here on are wrapped. Nothing else
-//     on the page is touched: no timers, no other events, and until the toolbar
-//     sets `on`, no key either.
+//     For that, global key listeners the page adds from here on are wrapped.
+//
+// Focus and presses inside the toolbar are ours too. A dialog library listens on the
+// document for both, and takes focus back or closes when they land outside it: the
+// same wrapper has the page's global listeners skip the ones that are in our hosts.
+// Leaving a field of the page for the toolbar is heard too (it may save then), except from a dialog, a menu or a list, which would take focus back.
+// Letting go is always heard: a drag begun on the page can end over the toolbar.
+//
+// Nothing else on the page is touched: no timers, no events on its own elements,
+// and until the toolbar sets `on`, no key either.
 //
 // `early` is false when page scripts may have run first. Their listeners on window
 // can't be silenced from here: toolbar/keyboard.js has the hook a page can use.
@@ -47,18 +54,21 @@ var game=w.__SAT_GAME__,listen=game&&game.native.listen||add;
 g.listen=listen;
 T.forEach(function(t){listen.call(w,t,function(e){back();if(g.on)g.on(e);},true);});
 if(game)return;
+var U=["focusin","focusout","pointerdown","mousedown","click","touchstart"],HOST="[data-feedback-toolbar],[data-sat-root]",MODAL="dialog,[role=dialog],[role=alertdialog],[aria-modal=true],[role=menu],[role=listbox]";
+function inHost(n){return !!(n&&n.nodeType===1&&n.closest&&n.closest(HOST));}
+function ours(e){return U.indexOf(e.type)>=0&&(e.composedPath().some(inHost)||e.type==="focusout"&&inHost(e.relatedTarget)&&!!e.target.closest&&!!e.target.closest(MODAL));}
 function cap(o){return !!(o&&typeof o==="object"?o.capture:o);}
 function watch(x){
 if(!x)return;
 var registry=new WeakMap();
 x.addEventListener=function(t,f,o){
-if(T.indexOf(t)<0||!f||(typeof f!=="function"&&typeof f!=="object"))return add.apply(x,arguments);
+if(T.indexOf(t)<0&&U.indexOf(t)<0||!f||(typeof f!=="function"&&typeof f!=="object"))return add.apply(x,arguments);
 var k=t+cap(o),m=registry.get(f),signal=o&&o.signal;
 if(!m)registry.set(f,m={});
 if(m[k]||(signal&&signal.aborted))return;
 function drop(){if(m[k]===h){delete m[k];rem.call(x,t,h,cap(o));}}
 function h(e){
-if(hidden.has(e))return;
+if(hidden.has(e)||ours(e))return;
 if(o&&o.once)drop();
 return typeof f==="function"?f.call(this,e):f.handleEvent(e);
 }
@@ -67,7 +77,7 @@ m[k]=h;
 if(signal)add.call(signal,"abort",drop,{once:true});
 };
 x.removeEventListener=function(t,f,o){
-var m=T.indexOf(t)>=0&&registry.get(f),k=t+cap(o);
+var m=(T.indexOf(t)>=0||U.indexOf(t)>=0)&&registry.get(f),k=t+cap(o);
 if(m&&m[k]){rem.call(x,t,m[k],o);delete m[k];}
 return rem.apply(x,arguments);
 };

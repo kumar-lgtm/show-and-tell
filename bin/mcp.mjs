@@ -11,7 +11,7 @@
 // (server/agent.js), so the review server does not have to be running.
 import { createInterface } from 'node:readline';
 import { resolve } from 'node:path';
-import { parseArgs, STORE } from './lib.mjs';
+import { flags, STORE } from './lib.mjs';
 import { createChecker, renderVerdict, renderRecord } from '../server/check.js';
 import { METRICS } from '../server/intent.js';
 import { openProject, projects, unknownProject, isOpen, lastReply, SEVERITIES } from '../server/agent.js';
@@ -20,7 +20,8 @@ import { openProject, projects, unknownProject, isOpen, lastReply, SEVERITIES } 
 console.log = console.info = console.debug = (...a) => console.error(...a);
 
 import { readFileSync } from 'node:fs';
-const args = parseArgs(process.argv.slice(2));
+const args = flags({ value: ['project', 'src'] });
+if (args.help) { process.stdout.write('usage: show-and-tell mcp [--project <name>] [--src <dir>]   the review tools over MCP (stdio), started by your coding agent\n'); process.exit(0); }
 const DEFAULT_PROJECT = (typeof args.project === 'string' && args.project) || process.env.SHOW_AND_TELL_PROJECT || null;
 const DEFAULT_SRC = resolve(typeof args.src === 'string' ? args.src : process.cwd());
 const SERVER = { name: 'show-and-tell', version: JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version };
@@ -196,6 +197,10 @@ function noteOf(p, noteId) {
   return a;
 }
 
+// What an agent acts on. Where a marker was drawn and how the page was measured is in
+// get_note: sent for every note, it was four fifths of the answer.
+const slim = ({ reviewContext, computedStyles, boundingBox, nearbyElements, accessibility, cssClasses, fullPath, rects, x, y, ...note }) => note;
+const LIST_MAX = 60;
 const withPointers = (p, list) => list.map((a) => (isOpen(a) ? { ...a, pointers: Object.fromEntries(p.pointers(a).rows) } : a));
 const result = (text, structured) => ({ content: [{ type: 'text', text }], structuredContent: structured });
 
@@ -244,6 +249,15 @@ async function act(a, action, text, { plan = false } = {}) {
   return result(`${lines.join('\n')}\n\n${p.describe(note)}`, { action, note, ...also });
 }
 
+/** As many notes as an answer can hold, and the ids of the rest. */
+function firstOf(p, list, filter) {
+  const some = list.slice(0, LIST_MAX), rest = list.slice(LIST_MAX);
+  return {
+    text: p.render(some, filter) + (rest.length ? `\n${rest.length} more not shown: ${rest.slice(0, 200).map((n) => n.id).join(', ')}. Handle these first, then call get_pending, or read one with get_note.` : ''),
+    data: { ...(rest.length ? { shown: some.length } : {}), notes: withPointers(p, some).map(slim) },
+  };
+}
+
 const handlers = {
   list_projects() {
     // One unreadable store (corrupt file, not a database) is reported and skipped;
@@ -276,8 +290,8 @@ const handlers = {
   get_pending(a) {
     const p = proj(a);
     const filter = { all: !!a.all, sent: !!a.sent, ...(a.reviewer ? { reviewer: a.reviewer } : {}) };
-    const list = p.read(filter);
-    return result(p.render(list, filter), { project: p.name, round: p.round(), count: list.length, notes: withPointers(p, list) });
+    const list = p.read({ ...filter, limit: LIST_MAX }), page = firstOf(p, list, filter);
+    return result(page.text, { project: p.name, round: p.round(), count: list.length, ...page.data });
   },
 
   get_critique(a) {
@@ -289,7 +303,7 @@ const handlers = {
 
   get_note(a) {
     const p = proj(a);
-    const note = noteOf(p, a.id);
+    const note = noteOf(p, a.id); p.showed([note]);
     return result(`## ${note.pagePath}\n${p.describe(note)}`, { project: p.name, note: withPointers(p, [note])[0] });
   },
 
@@ -297,15 +311,16 @@ const handlers = {
     const p = proj(a);
     const timeout = Math.max(1, Math.min(WAIT_MAX, Number(a.timeout) || WAIT_DEFAULT));
     let ticks = 0;
-    const r = await p.wait({ timeout, signal: ctx.signal, onPoll: () => ctx.progress?.(++ticks, `waiting on "${p.name}"`) });
+    const r = await p.wait({ timeout, limit: LIST_MAX, signal: ctx.signal, onPoll: () => ctx.progress?.(++ticks, `waiting on "${p.name}"`) });
     if (r.reason === 'timeout') {
       return result(`Nothing new on "${p.name}" after ${timeout}s. Call wait_for_round again to keep waiting.`, { project: p.name, reason: 'timeout', notes: [] });
     }
     const head = r.reason === 'round' ? 'Reviewer sent the round.' : `Reviewer answered ${r.answered.length} question(s): ${r.answered.join(', ')}`;
     const critique = r.critique?.length ? `\n\n# Replies to your critique\n${p.render(r.critique)}` : '';
-    return result(`${head}\n\n${p.render(r.list)}${critique}`, {
+    const page = firstOf(p, r.list);
+    return result(`${head}\n\n${page.text}${critique}`, {
       project: p.name, reason: r.reason, round: r.round ?? p.round(),
-      ...(r.answered ? { answered: r.answered } : {}), count: r.list.length, notes: withPointers(p, r.list),
+      ...(r.answered ? { answered: r.answered } : {}), count: r.list.length, ...page.data,
       ...(r.critique?.length ? { critique: r.critique } : {}),
     });
   },

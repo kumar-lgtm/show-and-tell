@@ -17,6 +17,9 @@
 import { dropLegacy, readLegacy } from './legacy-notes.js';
 
 const STORE = 'sk-native-unsent';
+// Ids that left the queue, by being sent or taken back. Without it another tab can't
+// tell that from a page that cleared its storage, and would post the note again.
+const LEFT = 'sk-native-unsent-left', LEFT_MAX = 100;
 // Limit imports only. A new note must never evict a draft already stored.
 const IMPORT_LIMIT = 200;
 const CLOSED = new Set(['resolved', 'dismissed']);
@@ -30,7 +33,7 @@ export function failed(what, status) { return Object.assign(new Error(`Failed to
 export function createNotes({ endpoint, page, reviewer = () => '', owns = () => true, sync = (send) => send(), storage = null, request = (...a) => fetch(...a), changed = () => {} }) {
   const notes = new Map();    // the note's own id → note, for the page on screen
   const sessions = new Map(); // page key → session id
-  const sending = new Set(), removing = new Set();
+  const sending = new Set(), removing = new Set(), loose = new Set(); // loose: waiting, and not in the store
   let here = page(), clock = 0, latest = 0, soon = 0;
   let unsent = read();
   const known = new Set(unsent.map((u) => u.note.id)); // every id this tab has queued
@@ -39,10 +42,37 @@ export function createNotes({ endpoint, page, reviewer = () => '', owns = () => 
   function read() {
     try { const v = JSON.parse(storage?.getItem(STORE) || '[]'); return Array.isArray(v) ? v.filter((u) => u?.note?.id && typeof u.page === 'string') : []; } catch { return []; }
   }
+  const gone = () => { try { const v = JSON.parse(storage?.getItem(LEFT) || '[]'); return new Set(Array.isArray(v) ? v.map(String) : []); } catch { return new Set(); } };
+  const takenBack = (id) => '!' + id;
+  /** Out of the queue for good, in every tab: the server has it, or the reviewer took it `back`. */
+  function leave(entry, back = entry.dropped) {
+    unsent = unsent.filter((u) => u !== entry);
+    try { storage?.setItem(LEFT, JSON.stringify([...gone().add(back ? takenBack(entry.note.id) : String(entry.note.id))].slice(-LEFT_MAX))); } catch { /* this tab only */ }
+    write();
+  }
+  /** What another tab did to the notes waiting here: sent them, took them back or reworded them. True when it did. */
+  function catchUp() {
+    if (!unsent.length) return false;
+    const left = gone(), stored = new Map(read().map((u) => [u.note.id, u.note.comment]));
+    let did = false;
+    for (const u of [...unsent]) {
+      const id = u.note.id, words = stored.get(id);
+      if (sending.has(id)) continue; // post() settles it
+      if (left.has(String(id)) || left.has(takenBack(id))) { unsent = unsent.filter((x) => x !== u); if (notes.get(id)?.unsent) notes.delete(id); did = true; continue; }
+      if (words !== undefined && !loose.has(id) && words !== u.note.comment) { // loose: the store was full, and ours is the newer
+        u.note = { ...u.note, comment: words }; delete u.status; did = true;
+        if (notes.get(id)?.unsent) notes.set(id, { ...notes.get(id), comment: words, refused: false, stamp: ++clock });
+      }
+    }
+    return did;
+  }
   /** Another tab's waiting notes stay in the store. False when it could not be written. */
   function write() {
     const all = [...read().filter((u) => !known.has(u.note.id)), ...unsent];
-    try { if (all.length) storage?.setItem(STORE, JSON.stringify(all)); else storage?.removeItem(STORE); return !!storage; } catch { return false; /* full or blocked: still in this tab */ }
+    try {
+      if (all.length) storage?.setItem(STORE, JSON.stringify(all)); else storage?.removeItem(STORE);
+      loose.clear(); return !!storage;
+    } catch { for (const u of unsent) loose.add(u.note.id); return false; /* full or blocked: still in this tab */ }
   }
   const keyOf = (n) => String(n.clientId || n.id);
   const find = (id) => notes.get(String(id)) || [...notes.values()].find((n) => n.id === id) || null;
@@ -97,7 +127,7 @@ export function createNotes({ endpoint, page, reviewer = () => '', owns = () => 
   async function call(what, path, method = 'GET', body) {
     let r;
     try { r = await request(`${endpoint}/${path}`, { method, ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) }); } catch { throw failed(what, 0); }
-    if (!r.ok) throw failed(what, r.status);
+    if (!r.ok) throw Object.assign(failed(what, r.status), { reason: (await r.json().catch(() => null))?.error });
     return r.json();
   }
 
@@ -114,7 +144,7 @@ export function createNotes({ endpoint, page, reviewer = () => '', owns = () => 
           if (!Array.isArray(annotations)) throw failed('load the notes', 0);
           const there = annotations.find((r) => r.author !== 'agent' && String(r.clientId) === id);
           if (entry.dropped || (there && entry.legacy)) {
-            unsent = unsent.filter((u) => u !== entry); write();
+            leave(entry);
             if (there && entry.dropped) await call('delete the note', delPath(there), 'DELETE').catch(() => {});
             else if (entry.page === here && notes.has(id)) { if (isOpen(there)) put(there); else { notes.delete(id); changed(); } }
             return there || null;
@@ -124,15 +154,22 @@ export function createNotes({ endpoint, page, reviewer = () => '', owns = () => 
       }
       const sent = { ...entry.note };
       const saved = await sync(() => call('save the note', `sessions/${session}/annotations`, 'POST', sent), sent);
-      unsent = unsent.filter((u) => u !== entry); write();
+      // Another tab may have taken it back or reworded it meanwhile.
+      if (gone().has(takenBack(id))) { entry.dropped = true; if (notes.delete(id)) changed(); }
+      const words = read().find((u) => u.note.id === id)?.note.comment;
+      if (words !== undefined && !loose.has(id) && entry.note.comment === sent.comment) entry.note = { ...entry.note, comment: words };
+      leave(entry);
       if (entry.page === here && notes.has(id)) put({ ...saved, clientId: saved.clientId || id });
       // Reworded or taken back while it was on its way.
       if (entry.dropped) await call('delete the note', delPath(saved), 'DELETE').catch(() => {});
       else if (entry.note.comment !== sent.comment) await edit(saved.id, entry.note.comment, saved).catch(() => {});
       return saved;
     } catch (e) {
+      sending.delete(id);
+      if (catchUp()) changed();
+      if (!unsent.includes(entry)) return null; // another tab settled it
       entry.status = e.status ?? 0; write();
-      if (entry.dropped) { unsent = unsent.filter((u) => u !== entry); write(); }
+      if (entry.dropped) leave(entry);
       else if (entry.page === here && notes.has(id)) put({ ...notes.get(id), unsent: true, refused: !willRetry(entry.status) });
       return null;
     } finally { sending.delete(id); }
@@ -142,13 +179,15 @@ export function createNotes({ endpoint, page, reviewer = () => '', owns = () => 
   /** @param {string} [on] the page it is about, when the reviewer has since gone to another */
   function add(note, on = here) {
     const entry = { page: on, note: { ...note, reviewer: note.reviewer || reviewer() || undefined } };
-    known.add(entry.note.id); unsent.push(entry); write();
+    catchUp(); known.add(entry.note.id); unsent.push(entry); write();
     if (on === here) put({ ...entry.note, status: 'pending', unsent: true });
     return post(entry);
   }
 
-  async function edit(id, comment, known = null) {
-    const n = known || find(id);
+  /** @param {object} [held] the note as the box has it: the page may have gone on to another route since */
+  async function edit(id, comment, known = null, held = null) {
+    if (catchUp()) await refresh().catch(() => {});
+    const n = known || find(id) || held;
     if (!n) throw failed('save the note', 404);
     const entry = queued(n.id);
     if (entry) {
@@ -158,20 +197,21 @@ export function createNotes({ endpoint, page, reviewer = () => '', owns = () => 
       if (unsent.includes(entry) && entry.status && !willRetry(entry.status)) throw failed('save the note', entry.status);
       return find(id);
     }
-    const saved = await call('save the note', `annotations/${encodeURIComponent(n.id)}`, 'PATCH', { comment, offerUndo:true });
+    const saved = await call('save the note', `annotations/${encodeURIComponent(n.id)}`, 'PATCH', { comment, offerUndo:true, ...(reviewer() ? { reviewer: reviewer() } : {}) });
     if(saved.undoToken){globalThis.window?.__SAT_REVIEW__?.receipt?.(saved,'Comment edited');delete saved.undoToken;}
     if (notes.has(keyOf(saved))) put(saved);
     return saved;
   }
 
   async function remove(id, offerUndo = true) {
+    catchUp();
     const n = find(id);
     if (!n) return;
     const key = keyOf(n), entry = queued(n.id);
     notes.delete(key); changed();
     if (entry) {
       if (sending.has(n.id)) entry.dropped = true; // post() takes it back once the server has it
-      else { unsent = unsent.filter((u) => u !== entry); write(); }
+      else leave(entry, true);
       return;
     }
     removing.add(n.id);
@@ -228,7 +268,7 @@ export function createNotes({ endpoint, page, reviewer = () => '', owns = () => 
     else if (on === here && Array.isArray(session.annotations)) { adopt(session.annotations, clock); recover(session.id, session.annotations); }
     retry();
   }
-  function retry() { return Promise.all(unsent.filter((u) => u.status === undefined || willRetry(u.status)).map(post)); }
+  function retry() { if (catchUp()) { changed(); refresh().catch(() => {}); } return Promise.all(unsent.filter((u) => u.status === undefined || willRetry(u.status)).map(post)); }
 
   /** The reviewer is on another page of the same app: its notes only. */
   function turn() {
@@ -257,6 +297,10 @@ export function createNotes({ endpoint, page, reviewer = () => '', owns = () => 
   takeLegacy(); showUnsent();
   return {
     add, edit, remove, clear, refresh, setSession, retry, turn, ingest, find,
+    /** The store changed in another tab. */
+    follow() { if (catchUp()) { changed(); refresh().catch(() => {}); } },
+    /** Waiting for the server with no copy in the browser: a reload would lose it. */
+    loose: (id) => loose.has(id),
     get page() { return here; },
     get waiting() { return unsent.length; },
     /** Notes the server does not have yet: on this page or another, on their way, or refused. */

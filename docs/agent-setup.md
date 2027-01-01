@@ -17,12 +17,12 @@ Read these when the step sends you there, not before:
 ## 0. Check what you have
 
 ```bash
-node --version    # must be 22.5 or newer (the server uses node:sqlite)
+node --version    # must be 22.13 or newer (the server uses node:sqlite)
 git --version
 rg --version      # optional: without ripgrep, notes arrive without file:line pointers
 ```
 
-If Node is older than 22.5, stop and tell the person. Do not work around it.
+If Node is older than 22.13, stop and tell the person. Do not work around it.
 
 **If your tool runs commands in a sandbox:** the review server listens on a
 local port (55930 by default) and writes notes to `~/.show-and-tell/`. If a

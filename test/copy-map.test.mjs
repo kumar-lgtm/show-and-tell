@@ -324,3 +324,33 @@ test('review server: POST /__ag/copy-map joins the outline with --src; GET retur
     server.closeAllConnections(); await new Promise((r) => server.close(r));
   }
 });
+
+test('placeCopy: the same words in two places are never edited in the one it guesses', () => {
+  const page = (h) => `<html><body><h1>${h}</h1><p>Talk to our team today</p></body></html>`;
+  const item = (text, tag = 'p') => ({ type: 'text', depth: 0, tag, text, selector: tag });
+  const placed = (files, url, items, resources = []) => placeCopy({ url, resources, items }, extractCopy(src(files)));
+  const of = (p, text) => { const i = p.items.find((x) => x.text === text); return { at: i.units.map((id) => `${p.units[id].file}:${p.units[id].line}`), couldBe: i.couldBe?.sort() }; };
+  // Two static pages: this page's own file, whichever comes first in the list.
+  const pages = { 'about.html': page('About'), 'index.html': page('Home') };
+  for (const [url, file] of [['http://localhost:5173/', 'index.html'], ['http://localhost:5173/about.html', 'about.html']])
+    assert.deepEqual(of(placed(pages, url, [item('Talk to our team today')]), 'Talk to our team today').at[0], `${file}:1`);
+  // Two components that both load on the page: named, not chosen.
+  const parts = { 'src/Footer.jsx': "export default () => <a>Contact our sales team</a>;\n", 'src/Hero.jsx': "export default () => <a>Contact our sales team</a>;\n" };
+  const both = of(placed(parts, 'http://localhost:5173/', [item('Contact our sales team', 'a')], Object.keys(parts).map((f) => `http://localhost:5173/${f}`)), 'Contact our sales team');
+  assert.deepEqual(both, { at: [], couldBe: ['src/Footer.jsx:1', 'src/Hero.jsx:1'] });
+});
+
+test('placeCopy: a title, its sharing title and the heading say the same and are three places', () => {
+  const html = '<html><head>\n<title>Fresh coffee</title>\n<meta property="og:title" content="Fresh coffee">\n<meta name="description" content="We roast on Mondays">\n</head><body>\n<h1>Fresh coffee</h1>\n<p>We roast on Mondays</p>\n<figure><img alt="Our roaster"><figcaption>Our roaster</figcaption></figure></body></html>';
+  const t = (tag, text) => ({ type: 'text', depth: 0, tag, text, selector: tag }), m = (name, text, tag = 'meta', attr = 'content') => ({ type: 'attr', depth: 0, tag, attr, name, text, selector: name });
+  const items = [t('title', 'Fresh coffee'), m('og:title', 'Fresh coffee'), m('description', 'We roast on Mondays'), t('h1', 'Fresh coffee'), t('p', 'We roast on Mondays'), m('alt', 'Our roaster', 'img', 'alt'), t('figcaption', 'Our roaster')];
+  const p = placeCopy({ url: 'http://localhost/', resources: [], items }, extractCopy(src({ 'index.html': html }))), got = p.items.map((i) => [i.couldBe, i.units?.[0] && p.units[i.units[0]].line, i.units?.[0] && p.units[i.units[0]].kind]);
+  assert.deepEqual(got, [[undefined, 2, 'html-text'], [undefined, 3, 'html-attr'], [undefined, 4, 'html-attr'], [undefined, 6, 'html-text'], [undefined, 7, 'html-text'], [undefined, 8, 'html-attr'], [undefined, 8, 'html-text']]);
+});
+
+test('placeCopy: on a page that scripts draw, a mock-up with the same words is not its source', () => {
+  const words = ['Coffee for teams', 'Roasted every Monday', 'Delivered by Tuesday', 'Cancel when you like'];
+  const files = { 'index.html': '<html><body><div id="root"></div><script type="module" src="/src/App.jsx"></script></body></html>', 'src/App.jsx': `export default () => <main>${words.map((w) => `<p>${w}</p>`).join('\n')}</main>;\n`, 'design/mock.html': `<html><body>${words.map((w) => `<p>${w}</p>`).join('\n')}</body></html>` };
+  const place = (resources, url = 'http://localhost:5173/') => { const p = placeCopy({ url, resources, items: words.map((text) => ({ type: 'text', depth: 0, tag: 'p', text, selector: 'p' })) }, extractCopy(src(files))); return [...new Set(p.items.map((i) => i.units?.length ? p.units[i.units[0]].file : 'asks'))]; };
+  assert.deepEqual(place(['http://localhost:5173/src/App.jsx']), ['src/App.jsx']);
+});

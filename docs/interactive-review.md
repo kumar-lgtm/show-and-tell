@@ -118,7 +118,7 @@ unwanted frames before adding the note. The Inbox shows the selected interval
 and a scrubber. Up to 12 sampled frames are saved as one JPEG sheet. This
 is an illustration of the interaction. Jump never plays the actions back.
 
-For a moment you cannot predict, choose **Roll layout** or **Roll canvas**.
+For a moment you cannot predict, choose **Keep last 5 seconds** (or **of canvas**).
 While active, only the last five seconds stay in memory. Use **Keep last 5 s**
 and trim as usual. Rolling stops after one minute or when you leave the page.
 Once you choose **Attach to note**, a reload on the same origin, project,

@@ -55,7 +55,9 @@ function importLegacy(slug, db) {
   try {
     for (const [k, v] of Object.entries(data)) {
       if (!k || k.length > KV_MAX_KEY || v == null) continue;
-      insert.run(slug, k, String(v).slice(0, KV_MAX_VALUE));
+      // Cut in half it would not be JSON any more. The old file keeps it whole.
+      if (String(v).length > KV_MAX_VALUE) { console.error(`show-and-tell: ${k} in ${file} is too large to import and stays in that file.`); continue; }
+      insert.run(slug, k, String(v));
     }
     db.exec("COMMIT");
   } catch (e) {

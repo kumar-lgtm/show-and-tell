@@ -12,15 +12,16 @@ import { UsageError } from '../bin/lib.mjs';
 import { editPrompt, consultPrompt, planPrompt, editResult, failed, runProcess,
   knownConsult, badConsult, timedOutMessage } from './worker.js';
 import { claudeUsage, reportUsage } from './provider-usage.js';
+import { GUARDED } from './guarded-files.js';
+import { SECRET_GLOBS } from './secret-files.js';
 
 const schema = readFileSync(new URL('./live-result.json', import.meta.url), 'utf8');
 const executable = () => process.env.SHOW_AND_TELL_CLAUDE || 'claude';
 const RESTRICTED_SINCE = [2, 1, 248];
 
-const secret = ['.env', '.env.*', '.envrc', '.dev.vars*', '.npmrc', '.netrc', '*.pem', '*.key', '*.p12', '*.pfx', 'id_rsa*', 'id_ed25519*', '*credentials*.json', '*service-account*.json', '*service_account*.json'].map(f => '**/' + f);
 const settingsWith = (...more) => JSON.stringify({
   disableAllHooks: true,
-  permissions: { deny: [...secret, '**/.github/**'].map(p => `Edit(${p})`).concat(secret.map(p => `Read(${p})`), more) },
+  permissions: { deny: [...SECRET_GLOBS, ...GUARDED].map(p => `Edit(${p})`).concat(SECRET_GLOBS.map(p => `Read(${p})`), more) },
 });
 export const settings = settingsWith();
 

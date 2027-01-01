@@ -104,8 +104,8 @@ export function addCommitFilter(file) {
       if (!next.split('\n').includes(rule)) next += (next && !next.endsWith('\n') ? '\n' : '') + rule + '\n';
       if (next !== now?.text) replaceAttributes(attrs, next, now?.mode);
     });
-    // The file's stat changed, so status would call it modified until git
-    // re-reads it; refresh the index stat cache (through the filter). Never stages.
+    // Never stages. `git diff` is empty from here on, but `git status` still lists the
+    // file: its size differs from the index, and git stops there.
     try { git(dir, 'update-index', '-q', '--refresh'); } catch {}
     return git(dir, 'check-attr', 'filter', '--', resolve(file)).endsWith(`filter: ${FILTER}`);
   } catch { return false; }

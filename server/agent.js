@@ -13,7 +13,7 @@ import { STORE, assertSlug } from '../bin/lib.mjs';
 import { annotationView, agentUpdateAnnotation, createAgentAnnotations, replyMs } from './sessions.js';
 import { describeAnnotation, fenceValue, voiceContexts, readingKey } from './format.js';
 import { kvGet, kvSet } from './kv-store.js';
-import { SCHEMA, d1, pragmas } from './store.js';
+import { SCHEMA, d1, damaged, pragmas } from './store.js';
 import { cleanReviewer, cleanRoundValue } from './reviewer.js';
 import { noteHints } from './target.js';
 import { interactionLabel } from './interaction.js';
@@ -73,9 +73,8 @@ export function openProject(rawName, { src = process.cwd(), create = false } = {
   const open = (force = false) => {
     if (!db && (existsSync(file) || create || force)) {
       mkdirSync(STORE, { recursive: true });
-      db = new DatabaseSync(file);
-      pragmas(db);
-      db.exec(SCHEMA);
+      try { db = new DatabaseSync(file); pragmas(db); db.exec(SCHEMA); }
+      catch (e) { try { db?.close(); } catch { /* never opened */ } db = null; throw damaged(e, name, file); }
     }
     return db;
   };
@@ -89,7 +88,38 @@ export function openProject(rawName, { src = process.cwd(), create = false } = {
   const READ = 'agent-last-read';
   const lastRead = () => { try { return JSON.parse(kvGet(name, READ).value || 'null'); } catch { return null; } };
   // Never the write that creates a store: reading an unknown project is not a reason to make one.
-  const markRead = (r) => { if (existsSync(file)) kvSet(name, READ, JSON.stringify(r)); };
+  // `shown` only sharpens the rest: if the two don't fit together, the Send still has to be marked read.
+  const markRead = (r) => {
+    if (!existsSync(file)) return;
+    if (kvSet(name, READ, JSON.stringify(r)).error) { const { shown, ...rest } = r; kvSet(name, READ, JSON.stringify(rest)); }
+  };
+  // Which version of each open note it was shown; -1 for one it was only told of, or that a
+  // list left out. A time alone is not enough: that says when it looked, not at what.
+  const SHOWN_MAX = 48 * 1024;
+  const shownWith = (list, others = [], open = null) => {
+    const shown = { ...lastRead()?.shown };
+    for (const a of others) if (a.author === 'reviewer') shown[a.id] ??= -1;
+    for (const a of list) if (a.author === 'reviewer') { delete shown[a.id]; shown[a.id] = revision(a); }
+    const still = open && new Set(open.map((a) => a.id)), kept = Object.entries(shown).filter(([id]) => !still || still.has(id)).reverse();
+    let room = SHOWN_MAX; return Object.fromEntries(kept.filter(([id, at]) => (room -= id.length + String(at).length + 4) > 0).reverse());
+  };
+  const shownFrom = (open, given) => { const ids = new Set(given.map((a) => a.id)); return shownWith(given, open.filter((a) => !ids.has(a.id)), open); };
+  /** The agent has been given these notes' words. */
+  const showed = (list) => markRead({ ...lastRead(), shown: shownWith(list) });
+  const unread = (note) => {
+    const last = lastRead(), was = last?.shown?.[note.id], at = replyMs(last?.at);
+    return was !== undefined ? revision(note) > was : !!at && Math.max(revision(note), Number(note.timestamp) || 0) > at;
+  };
+  /**
+   * Refuse to go on with a note in words the agent was never given, and give it them.
+   * Before closing one, and before recording what "done" means for it (check.js).
+   */
+  function mustHaveRead(note) {
+    if (note?.author !== 'reviewer' || !unread(note)) return;
+    const before = lastRead()?.shown?.[note.id] >= 0 || revision(note) > 0;
+    showed([note]);
+    throw new Error(`${note.id} ${before ? 'was changed after you read it' : 'has not been shown to you yet'}, so it stays open. It says now: ${fenceValue(note.note || note.comment)}. Do that, then go on.`);
+  }
 
   function routing() {
     try { return JSON.parse(readFileSync(join(STORE, `${name}.route.json`), 'utf8')) || {}; } catch { return {}; }
@@ -185,12 +215,12 @@ export function openProject(rawName, { src = process.cwd(), create = false } = {
   /** One note as plain text, the way `list` prints it. */
   function describe(a) {
     const { headline, rows: detail } = describeAnnotation(a);
-    const vp = a.viewport?.name ? ` · ${a.viewport.name} ${a.viewport.width}px` : '';
-    const who = a.reviewer ? ` · ${a.reviewer}` : '';
+    const vp = a.viewport?.name ? ` · ${fenceValue(a.viewport.name)} ${Number(a.viewport.width) || '?'}px` : '';
+    const who = a.reviewer ? ` · ${fenceValue(a.reviewer)}` : '';
     const q = lastReply(a);
     const state = !isOpen(a) ? ` · ${a.status}` : activeProof(a) ? ' · ⏳ with the reviewer to judge' : q?.reopen ? ' · ↻ reopened by the reviewer' : q?.from === 'agent' ? (q.plan ? ' · ⏳ plan waiting on a go-ahead' : ' · ⏳ waiting on reviewer') : q?.from === 'reviewer' ? ' · ↩ reviewer answered' : '';
-    const lines = [`[${a.id}] ${a.kind}${vp}${who}${state}`, `  ${headline}`];
-    for (const [k, v] of [...detail, ...(isOpen(a) ? pointers(a).rows : [])]) lines.push(`  ${k}: ${String(v).replace(/\n/g, '\n    ')}`);
+    const lines = [`[${a.id}] ${fenceValue(a.kind)}${vp}${who}${state}`, `  ${headline}`];
+    for (const [k, v] of [...detail, ...(isOpen(a) ? pointers(a).rows.map(([k, v]) => [k, fenceValue(v)]) : [])]) lines.push(`  ${k}: ${String(v).replace(/\n/g, '\n    ')}`);
     const seen = picturesOf(name, a.id);
     const interaction = interactionLabel(a.reviewContext?.interaction);
     if (interaction) lines.push('  ' + interaction + ' · ' + (seen.sequence || 'frames unavailable'));
@@ -200,14 +230,14 @@ export function openProject(rawName, { src = process.cwd(), create = false } = {
       const sh = a.shots?.[k];
       if (sh?.file) lines.push(`  ${k} shot: ${sh.width}×${sh.height}${sh.viewport ? ` at ${sh.viewport.width}×${sh.viewport.height}` : ''}${shotWhen(sh)}${sh.found === false ? ' (target not found: whole viewport)' : ''}`);
     }
-    for (const m of a.replies || []) lines.push(`  ↳ ${m.from}${m.plan ? ' (plan)' : ''}${cleanReviewer(m.name) ? ` (${cleanReviewer(m.name)})` : ''}: ${m.message}`);
+    for (const m of a.replies || []) lines.push(`  ↳ ${m.from}${m.plan ? ' (plan)' : ''}${cleanReviewer(m.name) ? ` (${cleanReviewer(m.name)})` : ''}: ${fenceValue(m.message)}`);
     return lines.join('\n');
   }
 
   function render(list, { all = false, sent = false } = {}) {
     const out = [];
     const r = round();
-    if (r) out.push(`Round sent ${new Date(r.ts).toLocaleString()}${r.reviewer ? ` by ${r.reviewer}` : ''} — ${r.open} note(s)${r.pages > 1 ? ` on ${r.pages} pages` : ''}${r.questions ? `, ${r.questions} question(s) still unanswered` : ''}.`);
+    if (r) out.push(`Round sent ${new Date(r.ts).toLocaleString()}${r.reviewer ? ` by ${fenceValue(r.reviewer)}` : ''} — ${Number(r.open) || 0} note(s)${r.pages > 1 ? ` on ${Number(r.pages)} pages` : ''}${Number(r.questions) ? `, ${Number(r.questions)} question(s) still unanswered` : ''}.`);
     if (sent && !r) return `No round sent yet on "${name}".`;
     if (!list.length) { out.push(`No ${all ? '' : 'open '}feedback${sent ? ' from the latest round' : ''} on "${name}".`); return out.join('\n'); }
     for (const v of voiceContexts(list)) {
@@ -221,7 +251,7 @@ export function openProject(rawName, { src = process.cwd(), create = false } = {
     }
     let page = null;
     for (const a of list) {
-      if (a.pagePath !== page) { out.push(`\n## ${a.pagePath}`); page = a.pagePath; }
+      if (a.pagePath !== page) { out.push(`\n## ${fenceValue(a.pagePath)}`); page = a.pagePath; }
       out.push('\n' + describe(a));
     }
     const waiting = list.filter((a) => isOpen(a) && lastReply(a)?.from === 'agent').length;
@@ -231,15 +261,17 @@ export function openProject(rawName, { src = process.cwd(), create = false } = {
     return out.join('\n');
   }
 
-  /** List and mark read (what `list` and the MCP read tools do). */
+  /** List and mark read (what `list` and the MCP read tools do). `limit`: how many of them the caller will show. */
   function read(opts = {}) {
     const batch = round();
     const at = Date.now();
     const list = items(opts);
-    const visible = opts.sent ? list.filter(inRound(batch)) : list;
+    const visible = opts.sent ? list.filter(inRound(batch)) : list, given = visible.slice(0, opts.limit), ids = new Set(given.map((a) => a.id));
+    const shown = shownWith(given, list.filter((a) => !ids.has(a.id)), opts.reviewer || opts.author === 'agent' ? null : opts.all ? list.filter(isOpen) : list);
     // Looking at one reviewer or our own critique must not consume a Send.
     if (opts.author === 'agent') markRead({ ...lastRead(), critiqueAt: at });
-    else if (!opts.reviewer) markRead({ round: batch?.ts || 0, at, critiqueAt: lastRead()?.critiqueAt });
+    else if (opts.reviewer) markRead({ ...lastRead(), shown });
+    else markRead({ round: batch?.ts || 0, at, critiqueAt: lastRead()?.critiqueAt, shown });
     return visible;
   }
 
@@ -257,7 +289,7 @@ export function openProject(rawName, { src = process.cwd(), create = false } = {
    * or replies to (or decides) one of its critique notes. Resolves to {reason, list, …} or
    * {reason:'timeout'}. `critique` lists the agent notes that got a reply.
    */
-  async function wait({ timeout = 3600, poll = 2000, signal, onPoll } = {}) {
+  async function wait({ timeout = 3600, poll = 2000, signal, onPoll, limit } = {}) {
     if (!(Number.isFinite(timeout) && timeout > 0)) throw new Error(`timeout must be a positive number of seconds, got "${timeout}"`);
     const prev = lastRead();
     const since = replyMs(prev?.at) || Date.now();
@@ -270,7 +302,7 @@ export function openProject(rawName, { src = process.cwd(), create = false } = {
       const list = items();
       if (r && r.ts > startRound) {
         const submitted = list.filter(inRound(r));
-        markRead({ round: r.ts, at, critiqueAt: critiqueSince });
+        markRead({ round: r.ts, at, critiqueAt: critiqueSince, shown: shownFrom(list, submitted.slice(0, limit)) });
         return { reason: 'round', round: r, list: submitted };
       }
       // An answer applies to the wording the reviewer saw when replying.
@@ -281,11 +313,12 @@ export function openProject(rawName, { src = process.cwd(), create = false } = {
       if (answered.length || critique.length) {
         // An answer wakes the agent immediately. Other drafts stay private to
         // this wait until Send, even if a new round landed while reading.
-        markRead({ round: startRound, at, critiqueAt: at });
         const submitted = inRound(r);
-        const ids = new Set(answered.map(a => a.id));
-        return { reason: 'answered', answered: [...answered, ...critique].map((a) => a.id), critique,
-          list: list.filter(a => ids.has(a.id) || submitted(a)) };
+        const ids = new Set(answered.map(a => a.id)), all = list.filter(a => ids.has(a.id) || submitted(a));
+        // What was answered is what it woke for: first, when not all of it fits.
+        const given = all.length > limit ? [...all.filter(a => ids.has(a.id)), ...all.filter(a => !ids.has(a.id))] : all;
+        markRead({ round: startRound, at, critiqueAt: at, shown: shownFrom(list, given.slice(0, limit)) });
+        return { reason: 'answered', answered: [...answered, ...critique].map((a) => a.id), critique, list: given };
       }
       if (Date.now() > deadline || signal?.aborted) return { reason: 'timeout' };
       onPoll?.(); // e.g. an MCP progress notification, so the client knows the call is alive
@@ -299,7 +332,7 @@ export function openProject(rawName, { src = process.cwd(), create = false } = {
    * `plan`: a reply that says what the agent will do and asks for a go-ahead.
    * `shot`: a stored screenshot (takeShot) to attach in the same write.
    */
-  async function act(action, id, text = '', { plan = false, shot = null, evidence, expectedUpdatedAt } = {}) {
+  async function act(action, id, text = '', { plan = false, shot = null, evidence, expectedUpdatedAt, current = false } = {}) {
     const actions = {
       resolve: () => ({ status: 'resolved', resolution: text || 'Applied in source.' }),
       dismiss: () => ({ status: 'dismissed', resolution: text || 'Not applied.' }),
@@ -311,6 +344,11 @@ export function openProject(rawName, { src = process.cwd(), create = false } = {
     if (!open()) throw new Error(`No feedback store for "${name}" (${file}).`);
     const row = db.prepare('SELECT site_id, status FROM ag_annotations WHERE id = ?').get(id);
     if (!row || row.site_id !== name) throw new Error(`No annotation ${id} on "${name}".`);
+    // Reworded since the agent last read its notes: closing it would close words nobody
+    // has acted on. `current` is for a caller that has just read the note itself.
+    if (['resolve', 'dismiss'].includes(action) && !current && expectedUpdatedAt === undefined) {
+      mustHaveRead(get(id));
+    }
     if (action === 'reply' && !isOpen(row)) throw new Error(`${id} is ${row.status}; reopen isn't supported — ask about a new note instead.`);
     const out = await agentUpdateAnnotation(env, id, { ...actions[action](), evidence, expectedUpdatedAt, ...(shot ? { shot } : {}), ts: now() });
     if (!out) throw new Error(`No annotation ${id} on "${name}".`);
@@ -404,5 +442,5 @@ export function openProject(rawName, { src = process.cwd(), create = false } = {
     return read({ all: true, author: 'agent' }).filter((a) => all || isOpen(a) || (a.decision && a.decision.decision !== 'discuss'));
   }
 
-  return { name, file, root, env, exists, items, get, read, wait, act, takeShot, attachShot, expandIds, annotate, clearCritique, critique, pointers, hits, describe, render, round, pageOf };
+  return { name, file, root, env, exists, items, get, read, showed, mustHaveRead, wait, act, takeShot, attachShot, expandIds, annotate, clearCritique, critique, pointers, hits, describe, render, round, pageOf };
 }

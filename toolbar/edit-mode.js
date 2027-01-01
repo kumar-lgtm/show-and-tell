@@ -1,3 +1,4 @@
+import { listenOn } from './listen.js';
 import { viewport } from "./viewport.js";
 import { playhead } from "./playhead.js";
 import { pageKey } from "./page-key.js";
@@ -101,7 +102,42 @@ export function setContent(node, html) {
   node.innerHTML = html;
 }
 
-const SAFE_URL = /^(?:https?:|mailto:|tel:)/i;
+// Web, mail and phone links, and any address inside the site. A colon ahead of the
+// first / ? or # makes a scheme, and no other scheme may be there.
+const safeUrl = (v) => /^(?:https?:|mailto:|tel:)/i.test(v) || !/^[^/?#]*:/.test(v);
+
+/** Change an element's words and keep the links and emphasis in it, when one piece of text holds the whole change. */
+function reword(node, text) {
+  const pieces = [], walker = document.createTreeWalker(node, 4);
+  for (let t = walker.nextNode(); t; t = walker.nextNode()) pieces.push(t);
+  const raw = pieces.map((t) => t.data).join(""), now = collapse(text);
+  // As it reads, and where each character of that is in the source: hand-written HTML wraps its lines.
+  let was = ""; const from = [], to = [];
+  for (const m of raw.trimEnd().matchAll(/\s+|\S/g)) { if (!was && /\s/.test(m[0])) continue; was += /\s/.test(m[0]) ? " " : m[0]; from.push(m.index); to.push(m.index + m[0].length); }
+  if (pieces.length < 2 || !was) return setText(node, text);
+  let a = 0, b = 0; const most = Math.min(was.length, now.length);
+  while (a < most && was[a] === now[a]) a++;
+  while (b < most - a && was[was.length - 1 - b] === now[now.length - 1 - b]) b++;
+  const start = a < was.length - b ? from[a] : a ? to[a - 1] : from[0], end = a < was.length - b ? to[was.length - b - 1] : start;
+  let at = 0;
+  for (const t of pieces) {
+    const stop = at + t.data.length;
+    if (start >= at && end <= stop) { t.data = t.data.slice(0, start - at) + now.slice(a, now.length - b) + t.data.slice(end - at); return; }
+    at = stop;
+  }
+  setText(node, text);
+}
+/** A stored draft carries words and a few safe attributes. What else the page gave its own links (a target, an id, data-*) goes back on. */
+function restoreAttributes(node, original) {
+  const own = [...parseInert(original).body.querySelectorAll("*")], used = new Set();
+  for (const el of node.querySelectorAll("*")) {
+    const same = own.filter((o) => !used.has(o) && o.tagName === el.tagName);
+    const from = same.find((o) => o.getAttribute("href") === el.getAttribute("href") && o.textContent === el.textContent) || same.find((o) => o.getAttribute("href") === el.getAttribute("href"));
+    if (!from) continue;
+    used.add(from);
+    for (const { name, value } of from.attributes) if (!el.hasAttribute(name)) el.setAttribute(name, value);
+  }
+}
 
 // What the sanitizer may keep. Deliberately a SUPERSET of `INLINE_OK`, and
 // deliberately tuned against what is actually in the store rather than guessed:
@@ -178,7 +214,7 @@ function sanitizeInline(html) {
           const style = safeStyle(attr.value);
           if (style) el.setAttribute("style", style);
         } else if (name === "href") {
-          if (allowed.includes("href") && SAFE_URL.test(attr.value.trim())) {
+          if (allowed.includes("href") && safeUrl(attr.value.trim())) {
             el.setAttribute("href", attr.value.trim());
           }
         } else if (SAFE_ATTRS.has(name) || allowed.includes(name)) {
@@ -194,9 +230,32 @@ function sanitizeInline(html) {
   return out.innerHTML;
 }
 
-function textOf(html) {
-  return collapse(parseInert(html).body.textContent);
+/** An element's words as they read: a line break parts two words. */
+function said(node) {
+  if (!node.querySelector("br")) return collapse(node.textContent);
+  let out = "";
+  const walker = document.createTreeWalker(node, 5);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) out += n.nodeType === 3 ? n.data : n.tagName === "BR" ? " " : "";
+  return collapse(out);
 }
+const textOf = (html) => said(parseInert(html).body);
+/** Line breaks between words. One at the very end is the editor's own. */
+/** Markup as it reads, whatever order its attributes are in. */
+function canonical(html) {
+  const body = parseInert(sanitizeInline(html)).body;
+  for (const el of body.querySelectorAll("*")) { const own = [...el.attributes].sort((a, b) => (a.name < b.name ? -1 : 1)); for (const a of own) el.removeAttribute(a.name); for (const a of own) el.setAttribute(a.name, a.value); }
+  // A browser leaves a break, or a hard space, at the end of a line you have deleted back to. Neither shows.
+  return body.innerHTML.replace(/(?:\s|&nbsp;|<br[^>]*>)+$/, "").trim();
+}
+/** Has a line break gone in, come out or moved? Each is known by the words before it or after it. 0 for no. */
+function breakChange(was, html) {
+  const places = (h) => { const parts = withBreaks(h).split("\u23ce").map((p) => collapse(p).split(" ").filter(Boolean).length), all = parts.reduce((n, p) => n + p, 0); let at = 0; return parts.slice(0, -1).map((p) => [at += p, all - at]); };
+  const a = places(was), b = places(html), diff = breaksIn(html) - breaksIn(was);
+  return diff || (b.some(([before, after]) => !a.some(([x, y]) => x === before || y === after)) ? b.length : 0);
+}
+const breaksIn = (html) => { const body = parseInert(html).body; return [...body.querySelectorAll("br")].filter((br) => { const r = br.ownerDocument.createRange(); r.setStartAfter(br); r.setEndAfter(body.lastChild); return collapse(r.toString()); }).length; };
+/** The words with their line breaks shown, for the note. */
+function withBreaks(html) { const body = parseInert(html).body; for (const br of body.querySelectorAll("br")) br.replaceWith(" \u23ce "); return collapse(body.textContent).replace(/( \u23ce)+$/, ""); }
 
 /**
  * Content-derived id.
@@ -318,13 +377,13 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
   // ---- which element is which ---------------------------------------------
   const tagged = (node) => { const id = node.getAttribute("data-sk-edit"); return id && nodes.get(id) === node ? id : null; };
   /** An element's own words, without the draft shown over them. */
-  const source = (node) => { const id = tagged(node); return id ? sources.get(id) : collapse(node.textContent); };
+  const source = (node) => { const id = tagged(node); return id ? sources.get(id) : said(node); };
   const saying = (text) => [...(bySource.get(text) || [])];
   function unlist(id, node) {
     const said = bySource.get(sources.get(id));
     if (said?.delete(node) && !said.size) bySource.delete(sources.get(id));
   }
-  function setOriginal(id, node, html = node.innerHTML, text = collapse(node.textContent)) {
+  function setOriginal(id, node, html = node.innerHTML, text = said(node)) {
     unlist(id, node);
     originals.set(id, html); sources.set(id, text);
     if (!bySource.has(text)) bySource.set(text, new Set());
@@ -359,7 +418,7 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
       // carries our marks, and perhaps a draft's words as if the page said them.
       const rec = record(stale);
       untag(node);
-      if (typeof rec?.from === "string" && collapse(node.textContent) === textOf(rec.html)) setText(node, rec.from);
+      if (typeof rec?.from === "string" && said(node) === textOf(rec.html)) setText(node, rec.from);
     }
     if (node.isContentEditable || node.closest("[contenteditable=true]")) return false;
     if (SKIP_TAGS.has(node.tagName)) return false;
@@ -398,7 +457,7 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
   function settle(fresh = new Set()) {
     standing.clear();
     let changed = 0;
-    for (const node of fresh) { const text = collapse(node.textContent); if (!bySource.has(text)) bySource.set(text, new Set()); bySource.get(text).add(node); }
+    for (const node of fresh) { const text = said(node); if (!bySource.has(text)) bySource.set(text, new Set()); bySource.get(text).add(node); }
     const ids = stored();
     for (const id of ids) {
       if (nodes.has(id) || isParked(id)) continue;
@@ -428,7 +487,7 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
   function wear(id, node, rec) {
     tag(id, node);
     seen.add(id); homes.set(id, new WeakRef(node));
-    setContent(node, sanitizeInline(rec.html));
+    setContent(node, sanitizeInline(rec.html)); restoreAttributes(node, originals.get(id));
   }
   /** Where a stored draft goes: `node` when that is certain, and the elements it could be. */
   function locateDraft(id, rec) {
@@ -472,7 +531,7 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
     if (here === node || node.contains(here)) return false; // the reviewer is typing
     // Filled with blocks since ("Loading…", then the app): its pieces are the lines now.
     if ([...node.children].some((c) => !INLINE_OK.has(c.tagName))) { forget(id); queue.roots.add(node); return true; }
-    const live = collapse(node.textContent), rec = record(id);
+    const live = said(node), rec = record(id);
     if (!rec) { if (live !== sources.get(id)) setOriginal(id, node); return waiting.has(live); }
     if (live === sources.get(id) || live === rec.from || live === textOf(sanitizeInline(rec.html))) return false;
     // A film's caption: one element, many lines, and the draft stays with it (begin()).
@@ -583,14 +642,15 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
       const node = nodes.get(id) || null, to = textOf(sanitizeInline(rec.html));
       const from = typeof rec.from === "string" ? rec.from : sources.get(id) || "";
       const parked = isParked(id);
-      if (from === to) { if (parked) drop(NS + id); continue; }
+      if (from === to && !rec.breaks) { if (parked) drop(NS + id); continue; }
       // Set aside by begin(): a line of a film, sent with its own moment.
       const where = parked ? { placement: "away", options: [] } : node ? { placement: "placed", options: [] } : standing.has(id) ? standing.get(id) : placementOf(id, rec);
       if (!node) standing.set(id, where);
       if (!where) continue;
       const items = rec.place?.items || [];
       (node ? placed : rest).push({
-        id, from, to, node, ...(node ? {} : { rec }), annotationId: get(PENDING + id), dirty: rec.submittedTo !== to,
+        id, from, to, node, ...(rec.breaks ? { breaks: rec.breaks, shown: withBreaks(sanitizeInline(rec.html)) } : {}), ...(node ? {} : { rec }),
+        annotationId: get(PENDING + id), dirty: rec.submittedTo !== to || (rec.submittedBreaks || 0) !== (rec.breaks || 0) || (!!rec.breaks && !!rec.submittedHtml && withBreaks(rec.submittedHtml) !== withBreaks(rec.html)),
         placement: where.placement, unplaced: /^(ambiguous|stale|missing)$/.test(where.placement), options: where.options.length,
         near: items[0]?.name || rec.place?.heading || rec.place?.at?.nth?.near || "",
       });
@@ -658,6 +718,23 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
 
   // Lines a share visitor had written in. Undo can bring their words back after the draft is gone.
   const theirs = new Set();
+  // Lines typed back to how they were after their edit was saved: that note now asks for nothing.
+  const back = new Set();
+  /** Withdraw those notes, as All text does. One the server can't take now is tried again later. */
+  async function takeBack() {
+    for (const id of [...back]) {
+      const note = get(PENDING + id);
+      if (!note || record(id)) { back.delete(id); continue; }
+      const name = reviewerName();
+      let r; try { r = await fetch(`${endpoint}/annotations/${encodeURIComponent(note)}${name ? `?reviewer=${encodeURIComponent(name)}` : ""}`, { method: "DELETE" }); } catch { r = { ok: false, status: 0 }; }
+      if (r.status === 403) { back.delete(id); continue; } // not mine after all
+      if (!r.ok && r.status !== 404 && r.status !== 409) { window.__SAT_REVIEW__?.say?.("This line is back to how it was, but its saved edit could not be withdrawn yet."); return; }
+      if (record(id)) continue; // changed again meanwhile: it is a new edit
+      back.delete(id); drop(PENDING + id); refresh();
+      if (r.ok) window.__SAT_REVIEW__?.say?.("Saved edit withdrawn. This line is back to how it was.");
+      document.dispatchEvent(new CustomEvent("show-and-tell:annotations-refresh"));
+    }
+  }
   function save(node) {
     const id = tagged(node);
     if (!id) return;
@@ -665,8 +742,12 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
     // Typing a line back to its original is a revert, not an edit — clear the
     // record rather than storing one that says "no change", which is
     // indistinguishable from a real edit in the store.
-    if (node.innerHTML === originals.get(id)) {
+    // The same words with their breaks where they were is how it was, whatever spaces deleting left: the
+    // list of edits goes by the words too, and one that isn't listed must not stay with the agent.
+    const was = record(id)?.from ?? sources.get(id);
+    if (node.innerHTML === originals.get(id) || canonical(node.innerHTML) === canonical(originals.get(id)) || (said(node) === was && !breakChange(originals.get(id), node.innerHTML))) {
       if (record(id)?.viaShare) theirs.add(id);
+      if (get(PENDING + id) && mineRec(record(id))) back.add(id); // somebody else's saved edit is theirs to withdraw
       drop(NS + id);
     } else {
       // Sanitized on write as well as on read: a contenteditable accepts a rich
@@ -686,7 +767,8 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
       // FROM travels with the draft: after a reload the element can show another line (a caption cue).
       const from = typeof prior.from === "string" ? prior.from : sources.get(id);
       seen.add(id); homes.set(id, new WeakRef(node));
-      put(NS + id, JSON.stringify({ ...prior, id, clientId, reviewer, ...(at ? { playhead: at } : {}), place: prior.place || start.place, ...(seenAs ? { context: seenAs } : {}), from, html: sanitizeInline(node.innerHTML), ts: Date.now() }));
+      put(NS + id, JSON.stringify({ ...prior, id, clientId, reviewer, ...(at ? { playhead: at } : {}), place: prior.place || start.place, ...(seenAs ? { context: seenAs } : {}), from, html: sanitizeInline(node.innerHTML), breaks: breakChange(originals.get(id), node.innerHTML), ts: Date.now() }));
+      back.delete(id);
     }
     refresh();
   }
@@ -696,7 +778,7 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
   async function commit(onlyId) {
     if (committing) return { count: 0 };
     committing = true;
-    try { return await send(onlyId); } finally { committing = false; }
+    try { await takeBack(); return await send(onlyId); } finally { committing = false; }
   }
   async function send(onlyId) {
     let edits = pendingEdits().filter(e => !onlyId || e.id === onlyId);
@@ -731,14 +813,14 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
         // Where the film was when this text was first edited (playhead.js).
         playhead: rec.playhead || (edit.node ? playhead(edit.node) : undefined),
         url: location.href,
-        comment: `Change to: "${edit.to}"`,
+        comment: `Change to: "${edit.shown || edit.to}"`,
         element: edit.node ? edit.node.tagName.toLowerCase() : rec.element || at?.element || "",
         elementPath: edit.node ? selectorOf(edit.node) : rec.elementPath || at?.path || "",
         intent: "edit",
         // The diff is the payload an agent acts on. `from` matters as much
         // as `to`: it is how the right line gets found in source when the
         // selector is ambiguous.
-        edit: { id: edit.id, from: edit.from, to: edit.to },
+        edit: { id: edit.id, from: edit.from, to: edit.to, breaks: edit.breaks || 0 },
         // One of several with the same path (a button on every card): which one.
         ...(edit.node ? nthOf(edit.node) : at?.nth ? { nth: at.nth } : {}),
         ...(reviewer ? { reviewer } : {}),
@@ -761,7 +843,7 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
           saved.push(ann);
           put(PENDING + edit.id, ann.id);
           const rec = record(edit.id) || {};
-          put(NS + edit.id, JSON.stringify({ ...rec, submittedTo: edit.to }));
+          put(NS + edit.id, JSON.stringify({ ...rec, submittedTo: edit.to, submittedHtml: rec.html, submittedBreaks: edit.breaks || 0 }));
           sent++;
         } else failed++;
       } catch { failed++; /* offline — the overlay is still saved, commit can be retried */ }
@@ -941,6 +1023,7 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
     lent = false;
     if (!on) stopPicking?.(null);
     active = on === undefined ? !active : on;
+    if (!active) takeBack();
     // The reviewer switched it on, so the page is interactive: hydrated.
     if (active) hydrated = true;
     // The name is asked for when the first edit is saved (commit), as it is
@@ -986,9 +1069,17 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
       if (!line && (!integrated || t.closest("input,select,textarea,[contenteditable=true]"))) return;
       e.stopPropagation();
       if (e.type === "click" && (!line || t.closest("a,button,summary,label"))) e.preventDefault();
+      // Safari gives a button no focus when it is pressed: the typing went to the toolbar's shortcuts.
+      if (e.type === "click" && line && line.getRootNode().activeElement !== line && !line.contains(line.getRootNode().activeElement)) {
+        // (Nor from focus(), until it has a tabindex. It keeps that only while it is being edited.)
+        if (!line.hasAttribute("tabindex")) { line.setAttribute("tabindex", "0"); line.addEventListener("blur", () => line.removeAttribute("tabindex"), { once: true }); }
+        line.focus({ preventScroll: true });
+        const at = line.ownerDocument.caretRangeFromPoint?.(e.clientX, e.clientY), sel = line.ownerDocument.defaultView.getSelection();
+        if (at && line.contains(at.startContainer)) { sel.removeAllRanges(); sel.addRange(at); } else sel.selectAllChildren(line), sel.collapseToEnd();
+      }
     };
     for (const type of ["pointerdown", "pointerup", "touchstart", "touchend", "mousedown", "mouseup", "click", "dblclick"]) {
-      doc.defaultView.addEventListener(type, block, { capture: true, passive: type.startsWith("touch") });
+      listenOn(doc.defaultView, type, block, { capture: true, passive: type.startsWith("touch") });
     }
   }
 
@@ -1025,7 +1116,7 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
     node.addEventListener("input", () => { if (!active) return; typed = true; save(node); });
     // Every keystroke is saved already. While it had focus the page may have
     // written over it: that is the page's text, so look again rather than save it.
-    node.addEventListener("blur", () => { if (typed) { typed = false; queue.touched.add(node); follow(); } });
+    node.addEventListener("blur", () => { if (typed) { typed = false; queue.touched.add(node); follow(); takeBack(); } });
     // Enter is done, and Space types a space even in a button (edit-keys.js).
     node.addEventListener("keydown", (e) => handleKey(e, node));
     node.addEventListener("keyup", (e) => handleKey(e, node));
@@ -1068,6 +1159,7 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
     attributeFilter: ['id', 'data-anchor', 'data-id', 'data-key', 'data-item', 'data-item-id',
       'data-row-id', 'data-record-id', 'data-slug', 'data-sku', 'data-testid', 'data-test', 'data-cy'] });
   observe(document);
+  document.addEventListener('show-and-tell:body', () => { observer.disconnect(); for (const doc of documents) observe(doc); complete = false; if (active) for (const doc of documents) doc.body.classList.add('sk-editing'); follow(); });
   function pruneFrames() {
     let removed = false;
     for (const doc of documents) if (doc !== document && !onPage(doc.body)) {
@@ -1108,7 +1200,7 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
       // dead, so on a Storybook host the Make | Library switch stopped responding
       // after the first route change.
       const rec = record(id);
-      if (rec && collapse(node.textContent) === textOf(sanitizeInline(rec.html))) setContent(node, originals.get(id));
+      if (rec && said(node) === textOf(sanitizeInline(rec.html))) setContent(node, originals.get(id));
       untag(node);
     }
     nodes.clear(); originals.clear(); sources.clear(); bySource.clear(); starts.clear(); counters.clear();
@@ -1124,7 +1216,7 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
       if(here!==scope||get(NS+id)!==after||!mineRec(rec)||node!==nodes.get(id)||
          node && (!node.isConnected||node.innerHTML!==html))throw Error();
       put(NS+id,before);
-      if(node)setContent(node,sanitizeInline(rec.html));
+      if(node){setContent(node,sanitizeInline(rec.html));restoreAttributes(node,originals.get(id));}
       refresh();
     });
   }
@@ -1133,7 +1225,7 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
       const rec = JSON.parse(get(NS + id) || "{}");
       if (typeof rec.submittedTo !== "string") return false;
       const node = nodes.get(id);
-      if (node) { setText(node, rec.submittedTo); save(node); return true; }
+      if (node) { if (rec.submittedHtml) { setContent(node, sanitizeInline(rec.submittedHtml)); restoreAttributes(node, originals.get(id)); } else reword(node, rec.submittedTo); save(node); return true; }
       // Not on screen (another breakpoint's scope): put the stored draft back
       // to the sent wording, so the sent note stays and the revision goes.
       // It crashed on the missing node, and the revision stayed queued.
@@ -1154,13 +1246,18 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
     if (!node) {
       const rec = record(id);
       if (!rec || !mineRec(rec)) return;
-      rewrite(id, submitted ? { ...rec, submittedTo: text } : rec, text); refresh();
+      rewrite(id, rec, text); if (submitted) sentAs(id, text); refresh();
       return;
     }
     if (!record(id)) begin(node);
     // Use textContent for reviewer strings; never inject untrusted markup.
-    setText(node, text); save(node);
-    if (submitted) { const rec = JSON.parse(get(NS + id) || "{}"); put(NS + id, JSON.stringify({ ...rec, submittedTo: text })); }
+    reword(node, text); save(node);
+    if (submitted) sentAs(id, text);
+  }
+  /** The note has these words now: discarding a later draft comes back to them, markup and breaks included. */
+  function sentAs(id, text) {
+    const rec = record(id);
+    if (rec) put(NS + id, JSON.stringify({ ...rec, submittedTo: text, submittedHtml: rec.html, submittedBreaks: rec.breaks || 0 }));
   }
   /**
    * A draft made from outside: the agent's suggested text, accepted from the
@@ -1177,7 +1274,7 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
     const node = lineOf(el);
     if (!node) return null;
     begin(node);
-    setText(node, text); save(node);
+    reword(node, text); save(node);
     return tagged(node);
   }
   /** The one line of text an element is or holds, or null. */
@@ -1230,7 +1327,7 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
       const click = (e) => { if (swallow(e)) done(place(id, e.target)); };
       const key = (e) => { if (e.key !== "Escape") return; e.preventDefault(); e.stopImmediatePropagation(); done(null); };
       const events = [["mousedown", swallow], ["click", click], ["keydown", key]];
-      for (const view of views) for (const [type, fn] of events) view.addEventListener(type, fn, true);
+      for (const view of views) for (const [type, fn] of events) listenOn(view, type, fn, true);
       stopPicking = done;
     });
   }

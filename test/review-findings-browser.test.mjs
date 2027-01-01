@@ -15,6 +15,7 @@ const PAGES = {
   '/same': '<ul><li class="tier">Free</li><li class="tier">Free</li><li class="tier">Pro</li></ul>',
   '/near': '<style>html,body{height:100%;margin:0}</style><div style="height:740px">Slightly taller than the window</div>',
   '/app': '<style>html,body{height:100%;margin:0}</style><div style="height:100%">A full-height app</div>',
+  '/private': '<div data-private><p>Card 4242</p></div><p id="mid">Your plan</p><div contenteditable="true">my secret reply</div><ul><li class="row"><h3 data-private>Ana Lopez</h3><button class="go">Open</button></li><li class="row"><h3>Team</h3><button class="go">Open</button></li></ul>',
   '/long': '<div style="height:3000px">A long page</div><p id="end">The end</p>',
 };
 
@@ -254,5 +255,50 @@ test('findings from the 0.8.0 review', { skip: !process.env.SHOW_AND_TELL_BROWSE
     await until(() => p.evaluate(() => document.activeElement?.id === 'cta'), 'editing');
     assert.equal(await look(), 'rgb(22, 61, 48)', 'white text on a dark button stays readable');
     await p.context().close();
+  });
+
+  await t.test('Esc keeps the words over a reload; Cancel does not', async () => {
+    const { visit } = await site('draft-reload'), p = await visit('/'), field = p.locator('[data-annotation-popup] textarea');
+    const again = async () => { await p.reload(); await ready(p); if (!await p.locator('.sat-shell.expanded').count()) await p.locator('.sat-shell').click(); await p.locator('.sat-shell.expanded').waitFor(); await p.locator('#lede').click(); await field.waitFor(); return field.inputValue(); };
+    await p.locator('#lede').click(); await field.fill('Half a thought'); await p.keyboard.press('Escape'); await field.waitFor({ state: 'detached' });
+    assert.equal(await again(), 'Half a thought');
+    await p.keyboard.press('Escape'); await field.waitFor({ state: 'detached' });
+    assert.equal(await again(), 'Half a thought', 'put by a second time');
+    await p.locator('[data-annotation-popup] .sat-cancel').click(); await field.waitFor({ state: 'detached' });
+    assert.equal(await again(), '');
+    await field.fill('Sent, not kept'); await p.keyboard.press('Enter'); await field.waitFor({ state: 'detached' });
+    await p.reload(); await ready(p); assert.ok(!await p.evaluate(() => Object.values({ ...sessionStorage }).some((v) => v.includes('Sent, not kept'))));
+  });
+
+  await t.test('a note says nothing that was typed beside it or marked private', async () => {
+    const { visit, items } = await site('private'), p = await visit('/private');
+    await comment(p, '#mid', 'Plainer'); await comment(p, '.go >> nth=0', 'Which one'); await comment(p, '.go >> nth=1', 'And this');
+    const notes = await until(() => items().length === 3 && items(), 'three notes');
+    const all = JSON.stringify(notes);
+    for (const secret of ['4242', 'secret reply', 'Ana Lopez']) assert.ok(!all.includes(secret), secret);
+    assert.match(all, /Your plan/); assert.match(all, /"near":"Team"/);
+  });
+
+  await t.test('moving the toolbar on a first review is not “the keys have changed”', async () => {
+    const { visit } = await site('new-keys'), p = await visit('/');
+    await p.evaluate(() => { localStorage.setItem('feedback-toolbar-position', '{"x":300,"y":300}'); localStorage.setItem('feedback-toolbar-placed', '1'); });
+    await p.reload(); await ready(p); if (!await p.locator('.sat-shell.expanded').count()) await p.locator('.sat-shell').click();
+    await p.locator('.sat-shell.expanded').waitFor(); await p.keyboard.press('t'); await p.waitForTimeout(500);
+    assert.equal(await p.getByText('The keys have changed.').isVisible(), false);
+    // Somebody from before the keys changed has the traces and no record of these keys.
+    await p.evaluate(() => { for (const k of Object.keys(localStorage)) if (/^feedback-toolbar-keys/.test(k)) localStorage.removeItem(k); });
+    await p.reload(); await ready(p); if (!await p.locator('.sat-shell.expanded').count()) await p.locator('.sat-shell').click();
+    await p.locator('.sat-shell.expanded').waitFor(); await p.keyboard.press('t'); await p.getByText('The keys have changed.').waitFor();
+  });
+
+  await t.test('a note deleted in one tab while the server is away does not come back from another', async () => {
+    const { visit, state, items } = await site('two-tabs'), p = await visit('/'); state.refuse = true;
+    await comment(p, '#lede', 'Delete me'); await comment(p, '#headline', 'Keep me');
+    const q = await p.context().newPage(); await q.goto(p.url()); await ready(q);
+    await p.evaluate(() => { const n = window.__SAT_NATIVE__.notes, x = n.list().find((y) => y.comment === 'Delete me'); return n.remove(x.id); });
+    await until(() => q.evaluate(() => window.__SAT_NATIVE__.notes.list().length === 1), 'the other tab lets it go');
+    state.refuse = false; await q.evaluate(() => window.__SAT_NATIVE__.notes.retry()); await p.evaluate(() => window.__SAT_NATIVE__.notes.retry());
+    await until(() => items().length, 'the kept note arrives'); await p.waitForTimeout(400);
+    assert.deepEqual(items().map((n) => n.comment), ['Keep me']);
   });
 });

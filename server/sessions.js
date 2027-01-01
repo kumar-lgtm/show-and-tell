@@ -59,7 +59,15 @@ function randomId(prefix, length = 16) {
 
 const MAX_COMMENT = 8 * 1024;
 const MAX_PAYLOAD = 64 * 1024;
-const MAX_ANNOTATIONS_PER_SITE = 2000;
+// Open notes: what a round can hold. Closed ones are history and don't use up that
+// room, up to a total that keeps every read of the project quick.
+const MAX_OPEN = 2000, MAX_STORED = 10000;
+/** Why `adding` more notes don't fit in this project, or ''. */
+async function noRoom(env, siteId, adding = 1) {
+  const n = await env.DB.prepare("SELECT COUNT(*) AS stored, SUM(status NOT IN ('resolved','dismissed')) AS open FROM ag_annotations WHERE site_id = ?").bind(siteId).first();
+  if ((n?.open ?? 0) + adding > MAX_OPEN) return `this project has ${MAX_OPEN} open notes; close some first`;
+  return (n?.stored ?? 0) + adding > MAX_STORED ? `this project has ${MAX_STORED} notes; start a new one with --name` : '';
+}
 
 /**
  * ⚠️ Serialized JSON is never cut to fit. `JSON.stringify(x).slice(0, MAX)`
@@ -356,15 +364,14 @@ function touchSession(env, sessionId, ts) {
 // 50s keeps us inside the toolbar's own 10s health cadence without churning.
 const SSE_LIFETIME_MS = 50_000;
 const SSE_POLL_MS = 3_000;
+const SSE_BATCH = 200;
 
 /**
  * Server-sent status changes for one session.
  *
  * SQLite has no change feed (and the agent writes from another process), so this polls on a cursor: every tick, look for rows
- * whose `updated_at` moved since the last pass and whose status is now terminal.
- * Only `resolved` and `dismissed` are worth sending — they are the only two the
- * toolbar reacts to (it animates the marker out), so emitting anything else
- * would be traffic no client reads.
+ * whose `updated_at` moved since the last pass. It reads on until it has caught up,
+ * so a page with a long history is not shown a fix a minute after it was made.
  */
 function eventStream(env, sessionId, lastEventId) {
   const encoder = new TextEncoder();
@@ -381,10 +388,11 @@ function eventStream(env, sessionId, lastEventId) {
   // `Last-Event-ID` on reconnect precisely for this — honour it, and when it is
   // absent replay recent history rather than starting blind.
   const REPLAY_SECONDS = 7 * 24 * 60 * 60;
-  const resumed = Number(lastEventId);
+  // The time and the id of the last row sent: several rows can share one time (a critique is one write).
+  const [at, after = ''] = String(lastEventId ?? '').split('|'), resumed = Number(at);
   let cursor = Number.isFinite(resumed) && resumed > 0
     ? resumed
-    : Math.floor(Date.now() / 1000) - REPLAY_SECONDS;
+    : Math.floor(Date.now() / 1000) - REPLAY_SECONDS, cursorId = after;
 
   const stream = new ReadableStream({
     async start(controller) {
@@ -404,9 +412,12 @@ function eventStream(env, sessionId, lastEventId) {
       send(`retry: 2000\n\n`);
       send(`: connected\n\n`);
 
-      timer = setInterval(async () => {
-        if (closed) return;
+      let busy = false;
+      const tick = async () => {
+        if (closed || busy) return;
+        busy = true;
         try {
+          for (let first = true; !closed; first = false) {
           // Every change, not just terminal ones — an agent asking a clarifying
           // question has to reach the reviewer too, and that is a reply on a
           // still-open annotation. The toolbar's own handler only acts on
@@ -415,11 +426,11 @@ function eventStream(env, sessionId, lastEventId) {
           const { results } = await env.DB.prepare(
             `SELECT id, kind, status, comment, replies, author, note, payload, created_at, updated_at
                FROM ag_annotations
-              WHERE session_id = ? AND updated_at > ?
-              ORDER BY updated_at ASC LIMIT 50`,
-          ).bind(sessionId, cursor).all();
+              WHERE session_id = ? AND (updated_at > ? OR (updated_at = ? AND id > ?))
+              ORDER BY updated_at ASC, id ASC LIMIT ${SSE_BATCH}`,
+          ).bind(sessionId, cursor, cursor, cursorId).all();
           for (const row of results) {
-            cursor = Math.max(cursor, row.updated_at);
+            cursor = row.updated_at; cursorId = row.id;
             let replies = [];
             try { replies = JSON.parse(row.replies || "[]"); } catch { /* corrupt */ }
             if (!Array.isArray(replies)) replies = [];
@@ -468,16 +479,20 @@ function eventStream(env, sessionId, lastEventId) {
             // reconnect resumes exactly where this left off. Repeated on the
             // twin rather than relying on the field persisting, so the two are
             // identical and our dedupe key matches on both.
-            send(`event: annotation.updated\nid: ${row.updated_at}\ndata: ${frame}\n\n`);
-            send(`id: ${row.updated_at}\ndata: ${frame}\n\n`);
+            send(`event: annotation.updated\nid: ${row.updated_at}|${row.id}\ndata: ${frame}\n\n`);
+            send(`id: ${row.updated_at}|${row.id}\ndata: ${frame}\n\n`);
           }
           // A comment frame doubles as a keepalive; without traffic some proxies
           // drop an idle stream well before our own deadline.
-          if (!results.length) send(`: ping\n\n`);
+          if (first && !results.length) send(`: ping\n\n`);
+          if (results.length < SSE_BATCH) break;
+          }
         } catch {
           finish();
-        }
-      }, SSE_POLL_MS);
+        } finally { busy = false; }
+      };
+      timer = setInterval(tick, SSE_POLL_MS);
+      tick();
 
       // Held so `cancel()` can clear it. Left dangling, this timer outlives a
       // disconnected client by up to the full lifetime, pinning the event loop
@@ -538,6 +553,16 @@ function sharedPage(raw, port) {
   const host = u.hostname.replace(/\.$/, "");
   if (port != null && /^(?:localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1?\]|\[::ffff:7f[\da-f]{2}:[\da-f]+\])$|\.localhost$/i.test(host)) { u.protocol = "http:"; u.hostname = "127.0.0.1"; u.port = String(port); }
   return u.href;
+}
+
+/**
+ * Why this reviewer can't change a note, or ''. Names are what people typed, so
+ * this stops accidents, not someone set on it. Over `share` a signed note needs
+ * its name; here a toolbar that gives none may be an older one, and is let be.
+ */
+function notYours(row, name, remote, what = "change") {
+  const asking = cleanReviewer(name), owner = annotationView(row).reviewer;
+  return owner && (asking ? asking.toLowerCase() !== owner.toLowerCase() : remote) ? `this note is ${owner}'s; only they can ${what} it` : "";
 }
 
 /** What a reviewer can say about a closed note in Check the fix (toolbar/check.js). */
@@ -795,11 +820,20 @@ async function route({ request, remote = false, port, env, site, token, rest, js
           // underneath a live comparison, including during a retry. Use PATCH.
           if (prior.proof) return json(annotationView(existing));
           const owned = [...VERDICT_FIELDS, ...AGENT_FIELDS].filter((k) => k in prior);
+          // Other words under the same id are a rewording, with PATCH's rules: the owner's to
+          // make, and a new version for whoever had read the old one.
+          const words = (o) => JSON.stringify([o.edit?.to, o.copy?.to, o.tweak?.to, o.note]);
+          const reworded = comment !== existing.comment || words(JSON.parse(payload)) !== words(prior);
+          if (reworded && !["placement", "rearrange"].includes(existing.kind)) {
+            const theirs = notYours(existing, body.reviewer ?? request.headers.get("x-show-and-tell-reviewer"), remote);
+            if (theirs) return apiError(theirs, 403);
+          }
           // Context is a snapshot at Add. A stale local copy must not put
           // removed steps back, nor attach a different path to this note.
           payload = fitPayload({ ...JSON.parse(payload), reviewContext: prior.reviewContext,
             ...(prior.viaShare ? { viaShare: true } : {}),
-            ...Object.fromEntries(owned.map((k) => [k, prior[k]])) });
+            ...Object.fromEntries(owned.map((k) => [k, prior[k]])),
+            ...(reworded ? { revisedAt: Math.max(replyMs(ts), revision(prior) + 1) } : {}) });
           await env.DB.prepare(
             `UPDATE ag_annotations
                 SET comment = ?, element = ?, element_path = ?, payload = ?, updated_at = ?
@@ -832,12 +866,8 @@ async function route({ request, remote = false, port, env, site, token, rest, js
       // annotation.add would otherwise be an unauthenticated write amplifier.
       // ⚠️ Checked AFTER the re-sync branch: an update adds no row, and a project
       // sitting at the cap must still be able to re-sync the drags it has.
-      const count = await env.DB.prepare(
-        "SELECT COUNT(*) AS n FROM ag_annotations WHERE site_id = ?",
-      ).bind(site.id).first();
-      if ((count?.n ?? 0) >= MAX_ANNOTATIONS_PER_SITE) {
-        return apiError("too many annotations for this project", 409);
-      }
+      const full = await noRoom(env, site.id);
+      if (full) return apiError(full, 409);
 
       const id = randomId("ann");
       // `author` is hardcoded, never read from the body. This is the reviewer's
@@ -938,9 +968,12 @@ async function route({ request, remote = false, port, env, site, token, rest, js
     }
     // Already gone — idempotent, so a double-click or a retry is not an error.
     if (row.status === "dismissed") return json(annotationView(row));
+    if (row.status === "resolved") return apiError("feedback is already closed", 409);
+    const asking = objectBody(await request.json().catch(() => ({}))).reviewer, theirs = notYours(row, asking, remote);
+    if (theirs) return apiError(theirs, 403);
     await env.DB.prepare(
       "UPDATE ag_annotations SET status = 'dismissed', resolution = ?, updated_at = ? WHERE id = ?",
-    ).bind("Withdrawn by the reviewer — the drag was not intended.", ts, row.id).run();
+    ).bind(`Withdrawn by ${cleanReviewer(asking) || "the reviewer"}.`, ts, row.id).run();
     await touchSession(env, row.session_id, ts);
     const fresh = await env.DB.prepare("SELECT * FROM ag_annotations WHERE id = ?").bind(row.id).first();
     const view = annotationView(fresh);
@@ -1029,8 +1062,8 @@ async function route({ request, remote = false, port, env, site, token, rest, js
           record.draft = draft;
           statements.push(save("resolved", `Fix it${by}: the suggested change is in the reviewer's ${draft === "text" ? "Edit text" : "Tweak"} drafts.`, { ...payload, decision: record }));
         } else {
-          const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM ag_annotations WHERE site_id = ?").bind(site.id).first();
-          if ((count?.n ?? 0) >= MAX_ANNOTATIONS_PER_SITE) return apiError("too many annotations for this project", 409);
+          const full = await noRoom(env, site.id);
+          if (full) return apiError(full, 409);
           // Where the toolbar draws the note's marker: the reviewer's browser
           // measured the target, the only one that can.
           const hint = body.note && typeof body.note === "object" ? body.note : {};
@@ -1123,10 +1156,8 @@ async function route({ request, remote = false, port, env, site, token, rest, js
       if ((row.author ?? "reviewer") !== "reviewer") return apiError("agent feedback is read-only", 403);
       if (["resolved", "dismissed"].includes(row.status)) return apiError("feedback is already closed", 409);
       const asking = cleanReviewer(new URL(request.url).searchParams.get("reviewer") ?? request.headers.get("x-show-and-tell-reviewer"));
-      const owner = annotationView(row).reviewer ?? null;
-      if (asking && owner && asking.toLowerCase() !== owner.toLowerCase()) {
-        return apiError(`this note is ${owner}'s; only they can clear it`, 403);
-      }
+      const owner = annotationView(row).reviewer ?? null, theirs = notYours(row, asking, remote, "clear");
+      if (theirs) return apiError(theirs, 403);
       const fresh = await env.DB.prepare(
         "UPDATE ag_annotations SET status = 'dismissed', resolution = ?, updated_at = ? WHERE id = ? AND status = ? AND updated_at = ? AND payload = ? AND replies = ? AND comment IS ? RETURNING *",
       ).bind("Cleared by " + (asking || owner || "the reviewer") + ".", ts, row.id, row.status, row.updated_at, row.payload, row.replies, row.comment).first();
@@ -1143,6 +1174,8 @@ async function route({ request, remote = false, port, env, site, token, rest, js
       if (["resolved", "dismissed"].includes(row.status)) return apiError("feedback is already closed", 409);
       const body = objectBody(await request.json().catch(() => ({})));
       reversible ||= !remote && body.offerUndo===true;
+      const theirs = notYours(row, body.reviewer ?? request.headers.get("x-show-and-tell-reviewer"), remote);
+      if (theirs) return apiError(theirs, 403);
       // Only the reviewer-owned fields. `status` is absent on purpose: a viewer
       // editing their note must not be able to mark it resolved, and the toolbar
       // re-syncing a locally-stale copy must not silently reopen it either.
@@ -1176,7 +1209,7 @@ async function route({ request, remote = false, port, env, site, token, rest, js
         if (!current || typeof body.edit?.to !== "string" || body.edit.to.length > MAX_COMMENT) return apiError("invalid text edit", 422);
         const payload = updatedPayload || parseStored(row.payload, {});
         if (!payload || typeof payload !== "object") return apiError("this note's stored data is unreadable; not overwriting it", 409);
-        payload.edit = { ...current, to: body.edit.to };
+        payload.edit = { ...current, to: body.edit.to, breaks: Number.isInteger(body.edit.breaks) ? body.edit.breaks : 0 };
         updatedPayload = payload;
       }
       // A copy edit revised in the copy view before the agent got to it.
@@ -1229,7 +1262,7 @@ async function route({ request, remote = false, port, env, site, token, rest, js
       const revised = !!body.reattach || body.removeReplay === true || ("elementPath" in body && body.elementPath !== row.element_path)
         || ("comment" in body && String(body.comment ?? "").slice(0, MAX_COMMENT) !== (row.comment ?? ""))
         || ("note" in body && (body.note == null ? null : String(body.note).slice(0, MAX_COMMENT)) !== (row.note ?? null))
-        || ("edit" in body && row.kind === "edit" && body.edit?.to !== prior.edit?.to)
+        || ("edit" in body && row.kind === "edit" && (body.edit?.to !== prior.edit?.to || (body.edit?.breaks || 0) !== (prior.edit?.breaks || 0)))
         || ("copy" in body && row.kind === "copy" && body.copy?.to !== prior.copy?.to);
       if (revised) {
         const payload = updatedPayload || parseStored(row.payload, {});
@@ -1296,18 +1329,10 @@ export async function createAgentAnnotations(env, { siteId, url, items, replace 
   // Re-running a critique should read as a new opinion, not as the old one plus
   // a new one. Scoped to agent rows: a replace that swept up the reviewer's
   // notes would destroy the only copy of them.
-  if (replace) {
-    await env.DB.prepare(
-      "DELETE FROM ag_annotations WHERE session_id = ? AND author = 'agent'",
-    ).bind(session.id).run();
-  }
-
-  const count = await env.DB.prepare(
-    "SELECT COUNT(*) AS n FROM ag_annotations WHERE site_id = ?",
-  ).bind(siteId).first();
-  if ((count?.n ?? 0) + items.length > MAX_ANNOTATIONS_PER_SITE) {
-    return { error: "too many annotations for this project" };
-  }
+  // Counted and deleted with the new ones: a critique that doesn't fit leaves the old one.
+  const old = replace ? (await env.DB.prepare("SELECT COUNT(*) AS n FROM ag_annotations WHERE session_id = ? AND author = 'agent' AND status NOT IN ('resolved','dismissed')").bind(session.id).first())?.n ?? 0 : 0;
+  const full = await noRoom(env, siteId, items.length - old);
+  if (full) return { error: full };
 
   const ids = [];
   const statements = items.map((it, i) => {
@@ -1344,6 +1369,10 @@ export async function createAgentAnnotations(env, { siteId, url, items, replace 
   });
   // One transaction: a critique is the one place we knowingly issue N inserts
   // at once, and a reviewer should never see half of one.
+  // Re-running a critique should read as a new opinion, not as the old one plus
+  // a new one. Scoped to agent rows: a replace that swept up the reviewer's
+  // notes would destroy the only copy of them.
+  if (replace) statements.unshift(env.DB.prepare("DELETE FROM ag_annotations WHERE session_id = ? AND author = 'agent'").bind(session.id));
   await env.DB.batch(statements);
   await touchSession(env, session.id, ts);
 

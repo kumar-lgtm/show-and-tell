@@ -47,13 +47,25 @@ export function parseColor(str) {
     return { r: n(0), g: n(2), b: n(4), a: h.length === 8 ? n(6) / 255 : 1 };
   }
   m = /^rgba?\(([^)]+)\)$/.exec(s);
-  if (!m) return null; // oklch(), color(display-p3 …): not sRGB we can trust
+  if (!m) return painted(s); // oklch(), color(display-p3 …): as this screen shows it
   const parts = m[1].replace(/\s*\/\s*/, " / ").split(/[\s,]+/).filter((p) => p && p !== "/");
   if (parts.length < 3) return null;
   const chan = (p) => (p.endsWith("%") ? (parseFloat(p) / 100) * 255 : parseFloat(p));
   const alpha = parts[3] == null ? 1 : parts[3].endsWith("%") ? parseFloat(parts[3]) / 100 : parseFloat(parts[3]);
   const out = { r: chan(parts[0]), g: chan(parts[1]), b: chan(parts[2]), a: alpha };
   return [out.r, out.g, out.b, out.a].every(Number.isFinite) ? out : null;
+}
+
+let ink = null;
+/** Any other colour the browser knows, painted once and read back. Null outside a browser, or when it is no colour. */
+function painted(value) {
+  if (typeof document === "undefined" || typeof CSS === "undefined" || !CSS.supports("color", value) || /^(?:inherit|initial|unset|revert|currentcolor)/.test(value)) return null;
+  try {
+    ink ||= Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true });
+    ink.clearRect(0, 0, 1, 1); ink.fillStyle = "#000"; ink.fillStyle = value; ink.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = ink.getImageData(0, 0, 1, 1).data;
+    return { r, g, b, a: a / 255 };
+  } catch { return null; }
 }
 
 /** `top` painted over `bottom` (source-over). */
@@ -167,7 +179,7 @@ function inlineInText(el, cs) {
  * Walks up the ancestors' background colours; anything under the text that is
  * not one of them (an image, a positioned picture, a gradient) makes it unknown.
  */
-function backdrop(el, win, doc, rect) {
+function backdrop(el, win, doc, rect, over) {
   const cx = rect.left + Math.min(rect.width / 2, 24), cy = rect.top + Math.min(rect.height / 2, 12);
   if (cx >= 0 && cy >= 0 && cx < win.innerWidth && cy < win.innerHeight && doc.elementsFromPoint) {
     for (const n of doc.elementsFromPoint(cx, cy)) {
@@ -178,6 +190,9 @@ function backdrop(el, win, doc, rect) {
       if (bi && bi !== "none") return { unknown: /gradient/.test(bi) ? "gradient" : "image" };
       if (parseColor(win.getComputedStyle(n).backgroundColor)?.a) return { unknown: "overlap" };
     }
+  } else {
+    // Out of sight there is nothing to point at, so go by where the pictures and the positioned boxes are.
+    for (const { n, r, why } of over()) if (cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom && !n.contains(el) && !el.contains(n)) return { unknown: why };
   }
   const layers = [];
   let opacity = 1;
@@ -195,6 +210,49 @@ function backdrop(el, win, doc, rect) {
   return { color, opacity };
 }
 
+/** Pictures, and boxes taken out of the flow that paint something: what text can sit on without being inside it. */
+function paintedOver(doc, win) {
+  const list = []; let n = 0;
+  for (const el of doc.body ? doc.body.querySelectorAll("*") : []) {
+    if (++n > MAX_ELEMENTS) break;
+    const media = MEDIA.has(el.tagName.toUpperCase()), cs = media ? null : win.getComputedStyle(el);
+    if (!media && cs.position === "static") continue;
+    const why = media ? "image" : cs.backgroundImage && cs.backgroundImage !== "none" ? (/gradient/.test(cs.backgroundImage) ? "gradient" : "image") : parseColor(cs.backgroundColor)?.a ? "overlap" : "";
+    if (!why || el.closest(CHROME)) continue;
+    const r = shownRect(el, win);
+    if (r) list.push({ n: el, r, why });
+  }
+  return list;
+}
+/** The box above it that cuts this text off at the bottom, part shown and part not. (All hidden is a closed panel; a side edge is a row that scrolls.) */
+function cutBy(el, r, win) {
+  for (let n = el.parentElement, out = win.getComputedStyle(el).position; n && n !== n.ownerDocument.body; n = n.parentElement) {
+    if (out === "fixed") return null;
+    const cs = win.getComputedStyle(n);
+    if (/^(?:hidden|clip)$/.test(cs.overflowY) && !(out === "absolute" && cs.position === "static")) {
+      const b = n.getBoundingClientRect();
+      if (r.top < b.bottom - 2 && r.bottom > b.bottom + 4 && r.right > b.left && r.left < b.right) return { box: n, by: Math.round(r.bottom - b.bottom) };
+    }
+    if (cs.position !== "static") out = cs.position;
+  }
+  return null;
+}
+/** What sticks out of the window and makes the page scroll sideways, or null. */
+function tooWide(doc, win) {
+  const root = doc.documentElement, view = root.clientWidth;
+  if (!view || root.scrollWidth <= view + 1 || [root, doc.body].some((n) => n && /^(?:hidden|clip)$/.test(win.getComputedStyle(n).overflowX))) return null;
+  let worst = null, n = 0;
+  for (const el of doc.body.querySelectorAll("*")) {
+    if (++n > MAX_ELEMENTS) break;
+    const r = el.getBoundingClientRect(), right = r.right + win.scrollX;
+    if (right <= view + 1 || r.width < 1 || el.closest(CHROME)) continue;
+    let held = false;
+    for (let p = el.parentElement; p && p !== doc.body; p = p.parentElement) if (win.getComputedStyle(p).overflowX !== "visible") { held = true; break; }
+    if (!held && (!worst || right > worst.right + 1)) worst = { el, right };
+  }
+  return worst && { ...worst, view, wide: root.scrollWidth };
+}
+
 /**
  * Measure one document. `coarse` and `width` pick the target rule.
  * Returns {findings, unknown, checked}: findings carry
@@ -204,6 +262,7 @@ export function measureDocument(doc, win, { coarse = false, width = win.innerWid
   const findings = [], unknown = [], checked = { target: 0, overflow: 0, contrast: 0 };
   const counts = { target: 0, overflow: 0, contrast: 0 };
   const add = (f) => { if (counts[f.check]++ < MAX_PER_CHECK) findings.push(f); };
+  let boxes = null; const over = () => (boxes ||= paintedOver(doc, win));
   const { min, rule } = targetRule({ coarse, width });
 
   for (const el of doc.querySelectorAll(TARGETS)) {
@@ -224,9 +283,12 @@ export function measureDocument(doc, win, { coarse = false, width = win.innerWid
     });
   }
 
-  let n = 0;
+  const wide = tooWide(doc, win);
+  if (wide) add({ check: "overflow", selector: selectorFor(wide.el), label: labelOf(wide.el), rule: "The page fits the window: no sideways scrolling", how: "wider than the page", value: `${wide.wide}px of page in ${wide.view}px` });
+
+  let n = 0, unread = 0;
   for (const el of doc.body ? doc.body.querySelectorAll("*") : []) {
-    if (++n > MAX_ELEMENTS) break;
+    if (++n > MAX_ELEMENTS) { unread++; continue; }
     if (SKIP.has(el.tagName.toUpperCase()) || !ownText(el) || el.closest(CHROME)) continue;
     const r = shownRect(el, win);
     if (!r) continue;
@@ -245,12 +307,14 @@ export function measureDocument(doc, win, { coarse = false, width = win.innerWid
         check: "overflow", selector: selectorFor(el), label: labelOf(el), rule: "Text fits its box: nothing clipped or cut off", how,
         value: wide ? `${el.scrollWidth}px of text in ${el.clientWidth}px` : `${el.scrollHeight}px of text in ${el.clientHeight}px`,
       });
+      const cut = !how && cutBy(el, r, win);
+      if (cut) add({ check: "overflow", selector: selectorFor(el), label: labelOf(el), rule: "Text fits its box: nothing clipped or cut off", how: "cut off by the box around it", value: `${cut.by}px hidden` });
     }
 
     // Contrast.
     const fg = parseColor(cs.color);
     const px = parseFloat(cs.fontSize) || 16, weight = Number(cs.fontWeight) || 400;
-    const back = fg ? backdrop(el, win, doc, r) : { unknown: "colour" };
+    const back = fg ? backdrop(el, win, doc, r, over) : { unknown: "colour" };
     if (back.unknown) {
       if (unknown.length < MAX_PER_CHECK) unknown.push({ check: "contrast", selector: selectorFor(el), label: labelOf(el), reason: back.unknown });
       continue;
@@ -269,7 +333,8 @@ export function measureDocument(doc, win, { coarse = false, width = win.innerWid
       ...(to ? { suggestion: { kind: "tweak", property: "color", from: toHex(fg), to } } : {}),
     });
   }
-  return { findings, unknown, checked };
+  const more = Object.fromEntries(CHECKS.filter((k) => counts[k] > MAX_PER_CHECK).map((k) => [k, counts[k] - MAX_PER_CHECK]));
+  return { findings, unknown, checked, unread, more };
 }
 
 /**
@@ -315,8 +380,18 @@ export function listWidths(widths) {
   return w.length < 2 ? String(w[0] ?? "") : `${w.slice(0, -1).join(", ")} and ${w.at(-1)}`;
 }
 
+/** What was left out, as one line, or "". A check that stopped early proves nothing about the rest. */
+export function leftOut(runs) {
+  const unread = Math.max(0, ...runs.map((r) => r.unread || 0)), bits = [];
+  if (unread) bits.push(`This page is long: text in its last ${unread.toLocaleString("en")} elements was not measured.`);
+  const names = { target: "small targets", overflow: "overflows", contrast: "low-contrast texts" };
+  for (const k of CHECKS) { const n = Math.max(0, ...runs.map((r) => r.more?.[k] || 0)); if (n) bits.push(`${n} more ${names[k]} not listed. Fix these first, then run again.`); }
+  return bits.join(" ");
+}
+
 /** The passed checks as one line, or "" when every check found something. */
-export function passedLine(findings, unknown, checked) {
+export function passedLine(findings, unknown, checked, unread = 0) {
+  if (unread) return "";
   const failed = new Set(findings.map((f) => f.check));
   const bits = [];
   if (!failed.has("contrast") && checked.contrast) bits.push(unknown.length ? "contrast on every text pair that could be measured" : "contrast on every text pair");
@@ -372,6 +447,7 @@ export async function runChecks({ frames = true, sizes = SIZES, timeout, mark } 
     widths: runs.map((r) => r.width),
     skipped: others.filter((r) => !r.ok).map((r) => ({ width: r.width, error: r.error })),
     ...merged, checked,
-    passed: passedLine(merged.findings, merged.unknown, checked),
+    passed: passedLine(merged.findings, merged.unknown, checked, runs.some((r) => r.unread)),
+    left: leftOut(runs),
   };
 }

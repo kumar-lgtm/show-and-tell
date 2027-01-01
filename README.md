@@ -15,11 +15,12 @@ https://github.com/user-attachments/assets/0d701b98-2316-4212-ab39-d03d41027506
 
 [Watch on the web](https://www.braveenkumar.com/?project=show-and-tell#sandbox) · The demo uses the CLI and a local script to apply the changes between shots.
 
-**New in 0.8.2** · **If you use `share`, update from 0.8.1 or earlier.** A text
-edit from a share link is written only after you have read its diff and passed on
-[the code shown with it](docs/agent-reference.md#apply-what-it-writes-and-skips).
-What you read is now what ends up in the file, hidden characters are shown, and a
-visitor's note can't choose the address `check` opens.
+**New in 0.8.3** · **Update from any earlier version.** A web page you visited
+could crash the review server, and someone with your share link could make text
+in your agent's list look like it came from you. Both are fixed. Notes now work
+inside pop-up dialogs and on sites that change page without reloading, an agent
+can't close a note whose new wording it hasn't seen, and a mistyped command
+option is refused instead of ignored. [Upgrading](#upgrading)
 
 **Quick comments and 3D** · Hold **C** from the closed toolbar and click to leave one
 comment. Release C and finish the note to give the project its controls back.
@@ -49,10 +50,14 @@ review while you click or box parts of the page, then edit a transcript whose
 passages keep their targets ([VOICE.md](VOICE.md)).
 
 ```bash
-# From a terminal with Node 22.5 or later
+# From a terminal with Node 22.13 or later
 git clone https://github.com/kumar-lgtm/show-and-tell.git
 cd show-and-tell
-node scripts/prototype.mjs   # open http://127.0.0.1:8877
+node scripts/prototype.mjs   # a sample page: open http://127.0.0.1:8877
+
+# Then on your own project
+node bin/show-and-tell.mjs setup /path/to/project   # a static site or a Vite app: starts a preview
+node bin/show-and-tell.mjs start /path/to/project   # anything with its own dev server running
 ```
 
 **Try the native controls.** Open More → Layout moves → Blank canvas. Name
@@ -63,7 +68,7 @@ delivered markers locally, start in Use the page and test a webhook.
 ## Install Show and tell
 
 Download the [latest release](https://github.com/kumar-lgtm/show-and-tell/releases/latest)
-and extract the package or source ZIP. Use Node 22.5 or newer. The local demo includes
+and extract the package or source ZIP. Use Node 22.13 or newer. The local demo includes
 the built toolbar. Run the CLI directly from this directory or point your
 project at this extracted source. Voice needs macOS or Linux.
 
@@ -90,8 +95,8 @@ pnpm add -D /path/to/show-and-tell
 ```
 
 The toolbar ships prebuilt in `dist/`. The package has no required runtime
-dependencies or install scripts. CI checks that the browser file matches
-its source on every push. The [engine and source notes](docs/engine-origin.md)
+dependencies or install scripts. Every release is checked against its
+source. The [engine and source notes](docs/engine-origin.md)
 explain what ships and how to verify a local build.
 
 <details>
@@ -126,8 +131,9 @@ the same browser and project to recover them. See [Upgrading](#upgrading) for th
 
 **It leaves nothing behind in what you ship.** The one line `install` adds runs
 only on `localhost`, a local git filter keeps it out of every commit, and
-`install --remove` restores the file byte for byte. With a framework plugin
-nothing is written to your project at all, and builds are untouched.
+`install --remove` restores the file byte for byte. (`git status` lists that
+file as changed while the line is in; `git diff` shows nothing.) A framework
+plugin adds nothing to your pages' source, and builds are untouched.
 
 ## Compare visual revisions before approving
 
@@ -351,7 +357,7 @@ live in SQLite under `~/.show-and-tell/`.
 
 ## Requirements
 
-- Node **22.5 or newer** (it uses the built-in `node:sqlite`)
+- Node **22.13 or newer** (it uses the built-in `node:sqlite`)
 - [ripgrep](https://github.com/BurntSushi/ripgrep) (`rg`) on your PATH for
   source pointers. Optional: without it, notes still list, just without
   `find: file:line`.
@@ -362,8 +368,8 @@ use it.
 ## Quick start
 
 ```bash
-git clone <this repo> show-and-tell
-alias show-and-tell="node $PWD/show-and-tell/bin/show-and-tell.mjs"
+git clone https://github.com/kumar-lgtm/show-and-tell.git
+KIT="$PWD/show-and-tell"; show-and-tell() { node "$KIT/bin/show-and-tell.mjs" "$@"; }   # works with spaces in the path
 
 show-and-tell demo            # a sample page with the toolbar on it, to try a round first
 
@@ -449,6 +455,8 @@ committing. Builds are untouched.
 
 ```bash
 pnpm add -D /path/to/show-and-tell   # the extracted package
+# Next.js: the release file itself. Turbopack doesn't follow a folder outside the project.
+pnpm add -D /path/to/kumar-lgtm-show-and-tell-<version>.tgz
 ```
 
 **Vite** (`vite.config.js`):
@@ -504,6 +512,7 @@ Options, all optional, the same for every plugin:
 | `port` | `55930` | Review server port. On Next.js, pass the same `port` to `<ShowAndTell />`. |
 | `start` | `true` | `false` adds the loader only, for when you run `show-and-tell serve` yourself. |
 | `framed`, `routeKey`, `routeHash`, `critique`, `layoutIntent` | off | As `serve --framed`, `--route-key`, `--route-hash`, `--critique`, `--layout-intent`. |
+| `game` | off | As `--game`: opening the toolbar stops the game, closing it plays on. On Next.js, pass `game` to `<ShowAndTell />` too. |
 | `storybook` (Vite only) | detected | Storybook's Vite builder: the loader skips Playwright story tests (`navigator.webdriver`) unless `?show-and-tell=1`, and `framed` / `routeKey: 'id'` default on. Detected from Storybook's own Vite plugins or a root under `.storybook/`; `true` / `false` overrides. |
 | `origin` (Next.js only) | | Your dev server's origin, if it isn't on `localhost` / `127.0.0.1`. Any local port is accepted already. |
 
@@ -592,7 +601,7 @@ any answer.
 `annotate` is the other direction: the agent points out problems for the
 reviewer to weigh in on. With `serve --critique`, each note is a numbered amber
 marker on the element its `--selector` matches (red when `--severity blocking`),
-listed worst first in an **Agent critique** panel the reviewer can reply to. A
+listed worst first in a **From the agent** panel the reviewer can reply to. A
 note without a selector, or whose selector matches nothing, is page-level.
 Severities are `blocking`, `important` (the default) and `suggestion`.
 `--replace` clears your earlier notes on that page first. Agent notes never
@@ -956,7 +965,7 @@ or switching profiles can remove access to your own edit and Check controls.
 | `feedback resolve` | `--anyway` | Close a note whose check failed, with the reason in your message. |
 | `start`, `serve`, `share` | `--route-hash` | Separate review sessions for URL fragments such as `#slide-3`. |
 | `serve` | `--framed`, `--route-key` | See Storybook. `--route-key search` keys on the whole query string. |
-| `serve` | `--critique` | Show the agent's own notes (`feedback annotate`, the MCP `annotate` tool) as markers and an **Agent critique** panel. Off by default. |
+| `serve` | `--critique` | Show the agent's own notes (`feedback annotate`, the MCP `annotate` tool) as markers and a **From the agent** panel. Off by default. |
 | `serve` | `--layout-intent` | In layout mode, ask the reviewer what a drag meant, so the agent gets the intent with the move. Off by default. |
 | `install` | `--port`, `--name`, `--storybook`, `--remove`, `--check` | As above. `--name` defaults to the nearest `package.json` name, else the git repo's folder (a worktree is named for its repo); install prints which. On a git-tracked file it registers a local clean filter so commits leave the loader out. |
 | `servers` | `--json` | The running review servers by port, read from disk (no network). |
@@ -997,7 +1006,7 @@ review server refuses a page that names a different project.
 - **Notes from another project appear:** the browser keeps toolbar state per
   origin (`localhost:3000` is every app you've run on port 3000). The loader
   swaps that state by `--name`, so use a distinct, stable name per project.
-- **The T button is disabled:** the page already has its own inline editor
+- **Edit text (E) is disabled:** the page already has its own inline editor
   (`[data-editid]`), so text edit stands down. The tooltip says why.
 - **A committed edit still shows after a change:** the overlay shows the new
   text until the agent resolves the note. After that, a reload shows what the
@@ -1071,6 +1080,12 @@ The [engine guide](docs/annotation-engine.md) explains the compatibility
 checks and release criteria.
 
 ## Upgrading
+
+**From v0.8.x** · Update your checkout or replace the extracted package, then
+restart the preview and any running share. Keep your project name to keep your
+notes. If you added the toolbar with `show-and-tell install`, run the same
+command again: the line it puts in your page has changed. A script that passes
+an option the command doesn't have now stops with an error.
 
 **From v0.4.x** · Update your checkout or replace the extracted package.
 Keep your project name and store. Restart the review and dev servers and

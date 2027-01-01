@@ -84,7 +84,7 @@ test('Record, trim, attach and scrub an interaction after reload', {
     assert.equal(await p.evaluate(()=>!!window.__SAT_DRAW__?.afterDraw),false);
   }
   await button('Record interaction').click();
-  await button('Roll layout').click();
+  await button('Keep last 5 seconds').click();
   await p.waitForTimeout(780);
   await button('Keep last 5 s').click();
   await button('Attach to note').click();

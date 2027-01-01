@@ -70,6 +70,13 @@ export function pageFiles(outline, map) {
 export function placeCopy(outline, map) {
   const copyUnits = map.units.filter((u) => u.copy !== 'no');
   const scoped = pageFiles(outline, map);
+  // The address is a guess at the page's own file: a server can answer / with any of them.
+  // The file with clearly more of the page's words in it is the one. Not on a page that
+  // scripts draw: its HTML is a shell, and a mock-up with the same words is not its source.
+  const said = new Set((outline.items || []).map((i) => collapse(i.text)).filter((t) => t.length > 1)), held = new Map();
+  for (const u of copyUnits) if (/\.html?$/.test(u.file) && said.has(collapse(u.text))) held.set(u.file, (held.get(u.file) || new Set()).add(collapse(u.text)));
+  const most = [...held].sort((a, b) => b[1].size - a[1].size)[0], guess = [...scoped].find((f) => /\.html?$/.test(f));
+  if (most && guess && [...scoped].every((f) => /\.html?$/.test(f)) && most[0] !== guess && most[1].size >= 3 && most[1].size > 2 * (held.get(guess)?.size || 0)) { scoped.delete(guess); scoped.add(most[0]); }
   const scripts = [...scoped].filter((f) => !/\.html?$/.test(f));
   const scope = scripts.length ? 'page' : 'project';
   const inScope = (u) => scope === 'project' || scoped.has(u.file);
@@ -82,7 +89,7 @@ export function placeCopy(outline, map) {
   }
   const templates = copyUnits.filter((u) => u.kind === 'template' || (u.parts && u.parts.some((p) => p.expr != null))).map((u) => [u, templatePattern(u)]).filter(([, re]) => re);
   // Prefer units in this page's files, and HTML text over a JS string with the same words.
-  const rank = (u) => (inScope(u) ? 0 : 2) + (u.kind === 'html-text' || u.kind === 'html-attr' ? 0 : 1);
+  const rank = (u) => (scoped.has(u.file) ? 0 : inScope(u) ? 2 : 4) + (u.kind === 'html-text' || u.kind === 'html-attr' ? 0 : 1);
 
   // Data already shown on the page wins a tie: the next "Halifax" on the map
   // comes from the same CITIES that the first city did, not from another list.
@@ -92,9 +99,11 @@ export function placeCopy(outline, map) {
   // The same words written several times in the page's markup ("Start free
   // trial" in each plan): the nth one on the page is the nth one in the file.
   const nth = new Map();
+  const unsure = new Set(); // units that could each be the source of what the page shows
   const shown = new Map(); // text → how many times the page shows it (text and headings)
   for (const raw of outline.items || []) if (raw.type === 'text' || raw.type === 'heading') { const k = collapse(raw.text); shown.set(k, (shown.get(k) || 0) + 1); }
   function match(item) {
+    unsure.clear();
     const text = collapse(item.text);
     if (!text) return [];
     const exact = byText.get(text);
@@ -107,8 +116,17 @@ export function placeCopy(outline, map) {
         const mine = twins[k % twins.length];
         sorted = [mine, ...sorted.filter((u) => u !== mine)];
       }
+      if (item.type === 'attr') sorted = sorted.filter((u) => !u.attr || u.attr === item.attr || u.kind === 'string' || u.kind === 'template');
+      // Another place is just as likely (one sentence on two pages, one label in two
+      // components): an edit must not be written into a guess.
+      // Like with like: a title, its og:title and the h1 are three places for three things.
+      const like = (u) => u.kind === 'string' || u.kind === 'template' || (item.type === 'attr' ? u.attr === item.attr && (!u.meta || !item.name || u.meta === item.name) : !u.attr);
+      sorted = [...sorted.filter(like), ...sorted.filter((u) => !like(u))];
+      const even = sorted.filter((u) => like(u) && rank(u) === rank(sorted[0]) && placedKeys.has(poolKey(u)) === placedKeys.has(poolKey(sorted[0])));
+      const counted = twins.length > 1 && shown.get(text) === twins.length && even.every((u) => twins.includes(u));
+      if (even.length > 1 && !counted && !even.every((u) => poolKey(u) && poolKey(u) === poolKey(even[0]))) even.forEach((u) => unsure.add(u));
       // Several identical strings: all of them render this text somewhere; list the likeliest first.
-      return item.type === 'attr' ? sorted.filter((u) => !u.attr || u.attr === item.attr || u.kind === 'string' || u.kind === 'template').slice(0, 3) : sorted.slice(0, 3);
+      return sorted.slice(0, 3);
     }
     for (const [u, re] of templates) if (re.test(text)) return [u];
     if (item.type === 'attr') return [];
@@ -150,9 +168,10 @@ export function placeCopy(outline, map) {
     // Repeats fold within one part of the page; the same button in the next card is that card's.
     const fold = `${raw.type}|${raw.attr || ''}|${collapse(raw.text)}|${raw.selector || ''}|${raw.lm ?? ''}`;
     if (seen.has(fold)) { seen.get(fold).count = (seen.get(fold).count || 1) + 1; continue; }
-    const units = match(raw);
-    const exact = byText.has(collapse(raw.text));
-    const item = { ...raw, units: units.map((u) => u.id) };
+    const found = match(raw), exact = byText.has(collapse(raw.text));
+    // Equally likely sources are named, and none is edited here. Each stays in its own list below.
+    const guess = exact && found.length > 1 && unsure.has(found[0]), units = guess ? [] : found;
+    const item = { ...raw, units: units.map((u) => u.id), ...(guess ? { couldBe: found.filter((u) => unsure.has(u)).map((u) => `${u.file}:${u.line}`) } : {}) };
     seen.set(fold, item);
     for (const u of units) used.add(u.id);
     // An exact match names one source (the likeliest); pieces each name their own.
@@ -193,7 +212,7 @@ export function placeCopy(outline, map) {
     items, elsewhere, code, units,
     stats: {
       onPage: dom.length,
-      matched: dom.filter((i) => i.units.length).length,
+      matched: dom.filter((i) => i.units.length || i.couldBe).length,
       pools: placedPools.size,
       elsewhere: rest.length,
       code: codeUnits.length,
@@ -205,7 +224,7 @@ export function placeCopy(outline, map) {
 export function renderPlaced(placed) {
   const out = [`Copy on ${placed.url}`, `${placed.stats.onPage} on the page (${placed.stats.matched} traced to source), ${placed.stats.pools} data pools, ${placed.stats.elsewhere} elsewhere in the code · scope: ${placed.scope}`];
   const U = placed.units;
-  const src = (ids) => (ids?.length ? `   ← ${ids.slice(0, 2).map((id) => `${U[id].file}:${U[id].line}${U[id].path ? ` ${U[id].path}` : ''}`).join(', ')}${ids.length > 2 ? ', …' : ''}` : '   ← (not found in source)');
+  const src = (ids, couldBe) => (couldBe ? `   ← one of ${couldBe.join(', ')}` : ids?.length ? `   ← ${ids.slice(0, 2).map((id) => `${U[id].file}:${U[id].line}${U[id].path ? ` ${U[id].path}` : ''}`).join(', ')}${ids.length > 2 ? ', …' : ''}` : '   ← (not found in source)');
   const pad = (d) => '  '.repeat(Math.max(0, d));
   for (const it of placed.items) {
     if (it.type === 'landmark') { out.push('', `${pad(it.depth)}▸ ${it.kind}${it.label ? `: ${it.label}` : ''}`); continue; }
@@ -218,7 +237,7 @@ export function renderPlaced(placed) {
     const tag = it.type === 'heading' ? `h${it.level}` : it.type === 'attr' ? `[${it.attr}]` : it.tag;
     const vis = it.visibility === 'decorative' ? ' (aria-hidden)' : it.visibility === 'hidden' ? ' (hidden)' : '';
     const text = it.text.length > 90 ? `${it.text.slice(0, 87)}…` : it.text;
-    out.push(`${pad(it.depth)}  ${tag}${vis}  ${JSON.stringify(text)}${it.count > 1 ? ` ×${it.count}` : ''}${src(it.units)}`);
+    out.push(`${pad(it.depth)}  ${tag}${vis}  ${JSON.stringify(text)}${it.count > 1 ? ` ×${it.count}` : ''}${src(it.units, it.couldBe)}`);
   }
   if (placed.elsewhere.length) {
     out.push('', '▸ Elsewhere in the code (not on the page right now)');

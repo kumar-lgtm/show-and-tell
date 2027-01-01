@@ -1,3 +1,4 @@
+import { takeKeys } from './listen.js';
 import { agentName } from './agent-name.js';
 import { createHost, markChrome, slotPanel, Z, placeToast, revealRect, failMessage, toolbarShell, scheduleInsets, othersOpen } from './ui.js';
 import { keyOf, pageKey } from './page-key.js';
@@ -667,7 +668,7 @@ export function createCheck({ endpoint, fresh: freshness = null, since, connecti
   // Keys while the card is up: left and right move, Enter is Looks right (or
   // Agree), Escape closes. Window capture, ahead of the toolbar's own
   // document-level handlers, which would otherwise take Escape.
-  addEventListener('keydown', (e) => {
+  takeKeys(window, (e) => {
     if (card.hidden || busy || e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === 'Escape') {
       e.preventDefault(); e.stopPropagation();

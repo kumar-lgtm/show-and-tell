@@ -11,7 +11,7 @@ import { spawn } from 'node:child_process';
 import { cpSync, existsSync, realpathSync } from 'node:fs';
 import { join, normalize, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseArgs, ROOT, STORE, UsageError, DEFAULT_PORT, portArg, exitOnUsage } from './lib.mjs';
+import { kit, quoted, parseArgs, ROOT, STORE, UsageError, DEFAULT_PORT, portArg, exitOnUsage } from './lib.mjs';
 import { loaderGate } from '../server/loader-tag.js';
 import { listServers } from '../server/registry.js';
 import { freePort, withLoader } from '../server/start.js';
@@ -28,7 +28,7 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 
 
 let args, pagePort, reviewPort;
 try {
-  args = parseArgs(process.argv.slice(2), { boolean: ['critique'] });
+  args = parseArgs(process.argv.slice(2), { boolean: ['critique'], value: ['agent', 'port'] });
   if (args.agent !== undefined) provider(args.agent);
   pagePort = args.port !== undefined ? portArg(args.port, 8123) : await freePort(8123);
   const running = listServers().find((s) => s.name === NAME && s.kind !== 'share');
@@ -77,16 +77,16 @@ pages.listen(pagePort, '127.0.0.1', () => {
       '',
       `  1. Open        ${origin}`,
       '  2. Review      Click the toolbar (bottom right), point at anything on the page and say what should change.',
-      '                 T edits text in place, D tweaks spacing and colour, V takes it by voice. Open Inbox to send.',
+      '                 E edits text in place, T tweaks spacing and colour, V takes it by voice. Open Inbox to send.',
       ...(args.agent ? [
         '  3. Follow      Open Inbox → Activity for progress. Answer questions in the inbox.',
         `                 ${provider(args.agent).label} edits a sample copy in ${dir}.`,
       ] : [
-        `  3. Read notes  show-and-tell feedback ${NAME} list        (in another terminal; a coding agent runs \`wait\`)`,
-        `  4. Answer      show-and-tell feedback ${NAME} resolve <id> "what changed"`,
+        `  3. Read notes  ${kit()} feedback ${NAME} list        (in another terminal; a coding agent runs \`wait\`)`,
+        `  4. Answer      ${kit()} feedback ${NAME} resolve <id> "what changed"`,
       ]),
       '',
-      '  Ctrl+C stops the demo. To use it on your own app: show-and-tell start',
+      `  Ctrl+C stops the demo. To use it on your own app: ${kit()} start`,
       '',
     ].join('\n'));
   });

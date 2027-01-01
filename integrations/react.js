@@ -11,17 +11,18 @@ import { createElement } from 'react';
 import { loaderGate, DEFAULT_PORT } from '../server/loader-tag.js';
 
 /**
- * @param {{ port?: number, name?: string }} [props]
+ * @param {{ port?: number, name?: string, game?: boolean }} [props]
  *   port: must match the review server's port (default 55930).
  *   name: the project name the review server runs under (the `name` given to
  *   withShowAndTell, or your package.json name, sanitised). Sent as
  *   ?name= so a server for another project refuses this page.
+ *   game: the page is a game (pass it to withShowAndTell too): opening the toolbar stops it.
  */
-export function ShowAndTell({ port = DEFAULT_PORT, name } = {}) {
+export function ShowAndTell({ port = DEFAULT_PORT, name, game = false } = {}) {
   if (process.env.NODE_ENV !== 'development') return null;
   return createElement('script', {
     id: 'show-and-tell-loader',
-    dangerouslySetInnerHTML: { __html: loaderGate({ port, name, hint: `start the dev server with the show-and-tell plugin, or run show-and-tell serve (port ${port})` }) },
+    dangerouslySetInnerHTML: { __html: loaderGate({ port, name, hint: `start the dev server with the show-and-tell plugin, or run show-and-tell serve (port ${port})`, game }) },
   });
 }
 

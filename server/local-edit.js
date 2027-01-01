@@ -96,13 +96,15 @@ async function textEdit(root, files, name, note, valid) {
   // `apply` closes what it writes. This project has one note, and closing it does nothing.
   const alone = { name, root, get: () => note, act: async () => {} };
   // A literal hit can be the wrong page when the intended page uses entities.
-  if (note.kind === 'edit') {
+  // So can the one place All text chose, when another page says the same.
+  {
+    const from = collapse((note.edit || note.copy).from);
     let hits = 0;
     for (const rel of files.filter(path => /\.html?$/i.test(path))) {
       const html = loadText(join(root,rel));
       if (html == null) return null;
       for (const u of scanFile(rel,html)) {
-        if (u.kind === 'html-text' && collapse(u.text) === collapse(note.edit.from) && ++hits > 1) return null;
+        if (u.kind === 'html-text' && collapse(u.text) === from && ++hits > 1) return null;
       }
     }
   }

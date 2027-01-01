@@ -44,7 +44,7 @@ Nothing to turn on. Point `--origin` at the preview server and have the reviewer
 
 ## A remote reviewer
 
-A client, a teammate, a phone on another network: `st share --origin … --name <name> --tunnel` runs a key-gated proxy that injects the toolbar. This exposes their dev server, so only do it when they ask. Send the key separately from the link, give it only to the person they name, and stop the share when the round is done.
+A client, a teammate, a phone on another network: `st share --origin … --name <name> --tunnel` runs a key-gated proxy that injects the toolbar. This exposes their dev server, so only do it when they ask. The printed link holds the key: whoever has it can use their dev server. Send it only to the person they name, and stop the share when the round is done.
 
 ## Several reviewers
 

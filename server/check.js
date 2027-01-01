@@ -66,6 +66,7 @@ export function createChecker(project, { backend = (note) => backendFor(note, pr
   async function before(id, { goals = [], human = false, planner, signal = new AbortController().signal } = {}) {
     sweep();
     const note = open(id), kind = backend(note);
+    project.mustHaveRead?.(note); // recording it here would pass for having read it when it is closed
     if (goals.length > 5) throw new Error('At most five goals. Pick the ones the reviewer would look at.');
     if (goals.length && planner) throw new Error('Give goals or let another session plan them, not both.');
     const parsed = goals.map(kind.readGoal), bad = parsed.map((goal) => kind.goalProblem(goal, note)).find(Boolean);

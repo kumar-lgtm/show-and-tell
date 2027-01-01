@@ -61,15 +61,17 @@ export function fenceValue(value) {
 // Characters a terminal acts on, draws text out of order with, or doesn't draw at
 // all: escape codes (C0 and C1), a carriage return, direction marks, zero-width and
 // tag characters. Line breaks and tabs are left, and so are the joiners inside an emoji.
-const UNSEEN = /[\0-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]|(?<!\p{Emoji})\uFE0F|(?<![\p{Extended_Pictographic}\p{Emoji_Modifier}]\uFE0F?)\u200D|(?![\uFE0F\u200D])\p{Default_Ignorable_Code_Point}/gu;
+// (England, Scotland and Wales are a black flag spelled out in tag characters: those three pass.)
+const UNSEEN = /\u{1F3F4}\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F}|[\0-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]|(?<!\p{Emoji})\uFE0F|(?<![\p{Extended_Pictographic}\p{Emoji_Modifier}]\uFE0F?)\u200D|(?![\uFE0F\u200D])\p{Default_Ignorable_Code_Point}/gu;
 const hex = (n) => n.toString(16).toUpperCase().padStart(4, "0");
-const named = (c) => `<U+${hex(c.codePointAt(0))}>`;
+const isFlag = (c) => c.codePointAt(0) === 0x1F3F4;
+const named = (c) => (isFlag(c) ? c : `<U+${hex(c.codePointAt(0))}>`);
 /** Text for a terminal, with those characters written out: what is on screen is what was printed. */
 export const visible = (text) => String(text).replace(UNSEEN, named);
 /** For a document (`export`), which holds joiners of its own to keep an @name from notifying anybody: only what a terminal acts on. */
 export const printable = (text) => String(text).replace(/[\0-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, named);
 /** The same for JSON, as escapes, so the values stay exactly as they were. */
-export const visibleJson = (json) => json.replace(UNSEEN, (c) => [...Array(c.length).keys()].map((i) => `\\u${hex(c.charCodeAt(i))}`).join(""));
+export const visibleJson = (json) => json.replace(UNSEEN, (c) => isFlag(c) ? c : [...Array(c.length).keys()].map((i) => `\\u${hex(c.charCodeAt(i))}`).join(""));
 
 const px = (n) => `${Math.round(n)}px`;
 const size = (r) => `${Math.round(r.width)}×${Math.round(r.height)}`;
@@ -338,6 +340,7 @@ export function describeAnnotation(a = {}) {
     if (a.elementPath) rows.push(["selector", a.elementPath]);
     rows.push(["FROM", a.edit.from ?? ""]);
     rows.push(["TO", a.edit.to ?? ""]);
+    if (a.edit.breaks) rows.push(["break", `${a.edit.breaks > 0 ? "adds" : "takes out"} a line break: the note's words show where (⏎)`]);
   } else if (a.kind === "tweak" && a.tweak) {
     ({ headline, rows } = tweakNote(a));
   } else if (a.kind === "copy" && a.copy) {

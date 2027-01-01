@@ -11,7 +11,8 @@ import { parseArgs, exitOnUsage } from './lib.mjs';
 import { extractCopy, renderCopyMap } from '../server/copy-map.js';
 
 let args;
-try { args = parseArgs(process.argv.slice(2), { boolean: ['all', 'json'] }); } catch (e) { exitOnUsage(e); }
+try { args = parseArgs(process.argv.slice(2), { boolean: ['all', 'json'], repeat: ['file'], value: ['file', 'src'] }); } catch (e) { exitOnUsage(e); }
+if (args.help) { console.log('usage: show-and-tell copy --src <dir> [--all] [--json] [--file <rel>]   every piece of copy in the source, by file and owner'); process.exit(0); }
 const src = args.src || process.cwd();
 const only = [].concat(args.file || []);
 try {

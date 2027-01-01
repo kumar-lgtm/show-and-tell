@@ -1,6 +1,6 @@
 // The annotation store: one SQLite file per project name, driven through the
 // same handler the toolbar's endpoint protocol needs (server/sessions.js).
-// node:sqlite ships with Node 22.5+; no native dependency to install.
+// node:sqlite ships with Node 22.13+; no native dependency to install.
 import { DatabaseSync } from './sqlite.js';
 import { mkdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -60,6 +60,9 @@ export function pragmas(db) {
  * removed underneath it (a test cleaning up) is dropped and reopened.
  */
 const handles = new Map();
+/** An error about a store's file, as something a person can act on. */
+export const damaged = (e, name, file) => (/not a database|malformed|corrupt/i.test(e.message)
+  ? Object.assign(new Error(`The notes for "${name}" can't be read: ${file} is damaged (${e.message}). Move that file aside to start with an empty store, or put a backup in its place.`), { code: 'DAMAGED_STORE' }) : e);
 export function openDb(name, { create = true } = {}) {
   if (!/^[a-z0-9-]+$/.test(name || '')) throw new Error('Invalid project name');
   const file = dbFile(name);
@@ -68,9 +71,12 @@ export function openDb(name, { create = true } = {}) {
   if (cached) { try { cached.close(); } catch {} handles.delete(name); }
   if (!create && !existsSync(file)) return null;
   mkdirSync(STORE, { recursive: true });
-  const db = new DatabaseSync(file);
-  pragmas(db);
-  db.exec(SCHEMA);
+  let db;
+  try { db = new DatabaseSync(file); pragmas(db); db.exec(SCHEMA); }
+  catch (e) {
+    try { db?.close(); } catch { /* never opened */ }
+    throw damaged(e, name, file);
+  }
   handles.set(name, db);
   return db;
 }

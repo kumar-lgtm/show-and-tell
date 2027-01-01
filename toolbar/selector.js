@@ -7,6 +7,8 @@
  * Its own module so anything can use it without loading a whole mode
  * (edit-mode.js touches the page as it loads).
  */
+import { isPrivate, publicText } from './private.js';
+
 // Classes we add ourselves. They exist only while editing, so emitting them
 // would send an agent hunting for a selector that appears nowhere in the source.
 const TRANSIENT_CLASSES = new Set(["sk-editing"]);
@@ -232,7 +234,7 @@ export function nthOf(el, path = selectorOf(el), doc = document) {
   let near = "";
   if (scope !== el) {
     const head = scope.querySelector?.("h1,h2,h3,h4,h5,h6,legend,caption,figcaption");
-    near = words(head?.textContent) || words(scope.getAttribute?.("aria-label")) || words(scope.textContent);
+    near = words(publicText(head)) || (isPrivate(scope) ? '' : words(scope.getAttribute?.("aria-label"))) || words(publicText(scope));
   }
   return { nth: { index: index + 1, of: list.length, ...(near ? { near } : {}) } };
 }

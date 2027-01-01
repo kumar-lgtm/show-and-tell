@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, realpathSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, posix, resolve } from 'node:path';
+import { looksSecret } from './secret-files.js';
 
 /** A refusal, or a Git command that failed. The message says which, and what to do. */
 export class RevisionError extends Error {}
@@ -53,13 +54,6 @@ function inside(path) {
   return rel;
 }
 
-const SECRETS = [
-  /^\.env(?!\.(example|sample|template)$)(\..*)?$/i,
-  /\.(pem|key|p12|pfx|jks|keystore)$/i,
-  /^id_(rsa|dsa|ecdsa|ed25519)$/i,
-  /^(\.npmrc|\.netrc|\.pgpass|credentials(\.json)?|service-account.*\.json)$/i,
-];
-const looksSecret = (path) => SECRETS.some((re) => re.test(posix.basename(path)));
 
 // ---- the project and its records ---------------------------------------------
 

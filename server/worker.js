@@ -3,6 +3,10 @@
 // CLI is started. Page content goes on stdin, never into an argument. Never
 // forward stderr, tool calls or a transcript.
 import { spawn } from 'node:child_process';
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { STORE } from '../bin/lib.mjs';
+import { alive, surelyAlive } from './registry.js';
 
 export const failed = message => ({ action: 'blocked', message });
 
@@ -97,6 +101,28 @@ export function editResult(result, consult) {
     && result.message.trim() && typeof result.verification === 'string') return result;
 }
 
+// Each running agent leaves a record. Its time limit and its Stop button live in
+// this process: if that is killed outright, the next server stops what it left.
+const RUNS = () => join(STORE, 'agents');
+function recordRun(pid) {
+  const file = join(RUNS(), `${pid}.json`), startedAt = new Date().toISOString();
+  try { mkdirSync(RUNS(), { recursive: true }); writeFileSync(file, JSON.stringify({ pid, startedAt, owner: { pid: process.pid, startedAt: new Date(Date.now() - process.uptime() * 1000).toISOString() } })); } catch { return () => {}; }
+  return () => { try { rmSync(file, { force: true }); } catch { /* the next start clears it */ } };
+}
+/** Stop agents whose server is gone. Returns how many there were. */
+export function stopLeftovers() {
+  let names = [], stopped = 0;
+  try { names = readdirSync(RUNS()).filter((n) => n.endsWith('.json')); } catch { return 0; }
+  for (const n of names) {
+    const file = join(RUNS(), n);
+    let run; try { run = JSON.parse(readFileSync(file, 'utf8')); } catch { continue; }
+    if (alive(run.owner)) continue;
+    if (surelyAlive(run)) { try { process.platform === 'win32' ? process.kill(run.pid, 'SIGKILL') : process.kill(-run.pid, 'SIGKILL'); stopped++; } catch { /* just ended */ } }
+    try { rmSync(file, { force: true }); } catch { /* read-only store */ }
+  }
+  return stopped;
+}
+
 /**
  * Run one CLI to the end, or stop its whole process group on abort or timeout.
  * Resolves {code, timedOut, output}: output is stdout when `read` is set, and
@@ -106,6 +132,7 @@ export function editResult(result, consult) {
 export async function runProcess({ command, args, cwd, input, signal, timeout, env = process.env, read = 0, onData }) {
   const group = process.platform !== 'win32';
   const child = spawn(command, args, { cwd, env, stdio: ['pipe', read || onData ? 'pipe' : 'ignore', 'ignore'], detached: group });
+  const ended = child.pid ? recordRun(child.pid) : () => {};
   const stop = () => {
     if (!child.pid) return;
     try { group ? process.kill(-child.pid, 'SIGKILL') : child.kill('SIGKILL'); } catch {}
@@ -130,6 +157,7 @@ export async function runProcess({ command, args, cwd, input, signal, timeout, e
   } finally {
     clearTimeout(timer);
     clearTimeout(grace);
+    ended();
     signal.removeEventListener('abort', stop);
   }
 }

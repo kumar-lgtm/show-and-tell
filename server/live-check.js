@@ -452,6 +452,8 @@ export function compare(before, after, prior, plan, note) {
   const unchanged = a.target && b.target && a.target.equals(b.target) && JSON.stringify(a.box) === JSON.stringify(b.box);
   const still = a.buf.equals(b.buf);
   if (!leaves[0] && (unchanged || still)) return { ...report('unavailable', 'No visible change in the capture. Check the interaction on the page.'), unchanged: still ? 'all' : 'target' };
+  // The words match either way: only a person, or the source, can say where the line breaks.
+  if (note?.edit?.breaks && b.textMatches) return report('unavailable', 'The words match. Check the line break on the page.');
   return report('passed', (expectsGone(plan, b, 0) ? 'Target gone. ' : b.textMatches ? 'Requested text matches. ' : 'Target visible. ') + 'No new overflow or browser errors.');
 }
 

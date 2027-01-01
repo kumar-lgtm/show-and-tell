@@ -39,6 +39,7 @@
  *   <div data-show-and-tell-keys>               // keys pressed in here stay the page's during Review
  *   <div data-show-and-tell-keys="Space,ArrowLeft,i">   // only these do
  */
+import { listenOn } from './listen.js';
 import { watchFrames } from './selector.js';
 import { installKeyGuard } from '../server/key-guard.js';
 
@@ -52,6 +53,7 @@ export const MAPS = {
 export const DEFAULTS = { map: 'review', launcher: 'Backquote', alias: true, quick: true };
 // Browser-local, like the toolbar's position: a `show-and-tell-*` key would ride the KV bridge to every reviewer.
 const STORE = () => 'feedback-toolbar-keys:' + (window.__SAT_PROJECT__ || location.pathname);
+const KNOWN = 'feedback-toolbar-keys-known';
 const USED_BEFORE = ['feedback-toolbar-reviewer', 'feedback-toolbar-placed', 'feedback-toolbar-position'];
 
 const NAMES = { Backquote: '`', Slash: '/', Backslash: '\\', Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Semicolon: ';', Quote: "'", Comma: ',', Period: '.' };
@@ -439,7 +441,7 @@ function watchPress(view) {
   const blur = () => setTimeout(lostFocus, 0);
   const gone = () => { waitingKey=null;pointing = false; endHold();if(!window.__SAT_NATIVE__?.flow.state.composing)finishSingle(); };
   const on = [['pointerdown', down], ['pointerup', up], ['pointercancel', up], ['focusin', focus], ['blur', (e) => { if (e.target === view) blur(); }], ['pagehide', gone]];
-  for (const [t, fn] of on) view.addEventListener(t, fn, true);
+  for (const [t, fn] of on) listenOn(view, t, fn, true);
   return () => { for (const [t, fn] of on) view.removeEventListener(t, fn, true); };
 }
 
@@ -487,7 +489,13 @@ export function startKeyboard(from) {
   guard = window.__SAT_KEYS__;
   const page = window.__SHOW_AND_TELL__?.keys;
   config = cleanKeys(from, page); stored = read(); settings = cleanKeys(config, stored);
-  try { usedBefore = !stored && USED_BEFORE.some((k) => localStorage.getItem(k) !== null); } catch { /* no storage */ }
+  // Somebody whose first review has these keys never had others. Said once for every
+  // project here: moving the toolbar or giving a name leaves the same traces.
+  try {
+    const known = localStorage.getItem(KNOWN) !== null;
+    usedBefore = !known && !stored && USED_BEFORE.some((k) => localStorage.getItem(k) !== null);
+    if (!known && !usedBefore) localStorage.setItem(KNOWN, '1');
+  } catch { /* no storage */ }
   guard.on = onKey;
   // Keys let go of while another window has them are never heard. Nor, on a Mac, is a letter let go of under Cmd.
   // Focus moving into a frame of the page is a blur too: a held Space is still held.

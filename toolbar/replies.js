@@ -36,6 +36,7 @@
  */
 import { createHost, threadCSS, paintThread, slotPanel, placeNearToolbar, placeToast, releaseSurface, scheduleInsets, failMessage, WIDE, othersOpen as anythingElseOpen, CLOSE_ICON } from "./ui.js";
 import { reviewerName, isForMe } from "./reviewer.js";
+import { answerDrafts } from './answer-drafts.js';
 
 const SEEN = "sk-replyseen_";
 
@@ -64,7 +65,7 @@ export function createReplies({ endpoint, connection }) {
   const threads = new Map(); // annotationId -> { comment, reply, replies }
   // What the reviewer has typed, per question: closing the panel (Esc, Close, or
   // another panel taking over) must never drop an answer half written.
-  const drafts = new Map();
+  const drafts = answerDrafts;
   // Close on the notice hides it until the next question arrives. Deliberately in
   // memory and NOT in the seen store: hiding the line is not having dealt with
   // the question, which stays in the inbox and comes back on reload.
@@ -366,7 +367,8 @@ ${threadCSS()}
     const plan = !ui.el("goahead").hidden, typed = !!ui.el("answer").value.trim();
     ui.el("send").className = plan ? "secondary" : "primary";
     ui.el("send").textContent = plan ? "Send changes" : "Send answer";
-    if (plan) ui.el("send").disabled = !typed;
+    // Go ahead says yes to the plan as it is. With changes typed, those are the answer.
+    if (plan) { ui.el("send").disabled = !typed; ui.el("goahead").disabled = typed; ui.el("goahead").title = typed ? "Send your changes, or clear them to go ahead" : ""; }
   }
 
   async function sendAnswer(preset) {

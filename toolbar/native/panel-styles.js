@@ -208,6 +208,8 @@ button:disabled, button[class]:disabled, button[class][aria-disabled=true] {
 textarea:disabled { border-style: dashed; background: transparent; color: var(--sk-text-3); cursor: not-allowed; resize: none; }
 
 button.sk-x { min-height: 28px; width: 28px; height: 28px; }
+.hd .sk-x { margin-left: auto; }
+input[type=checkbox], input[type=radio] { accent-color: var(--sk-accent); }
 :focus-visible { outline: 2px solid var(--sk-focus); outline-offset: 2px; }
 .hd :focus-visible, textarea:focus-visible { outline-offset: 0; }
 
@@ -272,7 +274,7 @@ export function threadCSS() {
 export function markerStyle() {
   return {
     position: "absolute",
-    zIndex: "2147483640",
+    zIndex: "2147483634",
     boxSizing: "border-box",
     width: "auto",
     minWidth: "22px",

@@ -1,7 +1,7 @@
 // Shared plumbing for the show-and-tell commands. Everything is local to this
 // repo: the session API (server/sessions.js), the stores, the formatter and the
 // toolbar bundle (dist/show-and-tell.js).
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -57,16 +57,46 @@ export function assertSlug(name) {
   return name;
 }
 
-/** Minimal flag parser: --key value, --flag, positionals. Keys in `boolean` never take a value. */
-export function parseArgs(argv, { boolean = [], repeat = [] } = {}) {
-  const out = { _: [] };
+/**
+ * Flag parser: --key value, --key=value, --flag, positionals. Keys in `boolean`
+ * never take a value. With `value` given too, those are all the flags there are:
+ * a mistyped one is refused, rather than ignored along with the word after it.
+ */
+export function parseArgs(argv, { boolean = [], repeat = [], value } = {}) {
+  const out = { _: [] }, known = value && new Set([...boolean, ...repeat, ...value, 'help']);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (!a.startsWith('--')) { out._.push(a); continue; }
-    const key = a.slice(2);
-    const next = argv[i + 1];
-    if (boolean.includes(key) || next === undefined || next.startsWith('--')) out[key] = true;
-    else { out[key] = repeat.includes(key) && out[key] !== undefined ? [].concat(out[key], next) : next; i++; }
+    const eq = a.indexOf('='), key = a.slice(2, eq < 0 ? undefined : eq), given = eq < 0 ? undefined : a.slice(eq + 1);
+    if (known && !known.has(key)) throw new UsageError(`unknown flag --${key}${near(key, known)}`);
+    if (given !== undefined && boolean.includes(key)) throw new UsageError(`--${key} takes no value`);
+    const next = given ?? argv[i + 1];
+    if (boolean.includes(key) || next === undefined || (given === undefined && next.startsWith('--'))) out[key] = true;
+    else { out[key] = repeat.includes(key) && out[key] !== undefined ? [].concat(out[key], next) : next; if (given === undefined) i++; }
   }
   return out;
+}
+/** parseArgs for a command with nothing else to clean up first: a wrong flag is said and ends it. */
+export function flags(opts, argv = process.argv.slice(2)) { try { return parseArgs(argv, opts); } catch (e) { return exitOnUsage(e); } }
+/** ". Did you mean --x?" when one flag is a letter or two away. */
+function near(key, known) {
+  const distance = (a, b) => { let row = [...Array(b.length + 1).keys()]; for (let i = 1; i <= a.length; i++) { const next = [i]; for (let j = 1; j <= b.length; j++) next[j] = Math.min(next[j - 1] + 1, row[j] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); row = next; } return row[b.length]; };
+  const best = [...known].map((k) => [distance(key, k), k]).sort((a, b) => a[0] - b[0])[0];
+  return best && best[0] <= 2 ? `. Did you mean --${best[1]}?` : '';
+}
+
+/** A word for a shell command somebody copies: quoted when it needs it. */
+export const quoted = (word) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${String(word).replace(/'/g, `'\\''`)}'`);
+/** How this tool was started, for the commands it prints: nobody following the README has `show-and-tell` on their PATH. */
+export function kit() {
+  const entry = process.env.SHOW_AND_TELL_ENTRY || '';
+  if (!/show-and-tell\.mjs$/.test(entry)) return 'show-and-tell';
+  if (/[\\/]node_modules[\\/]/.test(entry)) return 'pnpm exec show-and-tell';
+  return `node ${quoted(resolve(entry))}`; // whole: it gets pasted into another terminal
+}
+/** `--src` as a folder that is there, or the current one. */
+export function srcArg(raw) {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== 'string' || !statSync(raw, { throwIfNoEntry: false })?.isDirectory()) throw new UsageError(`--src needs a folder${typeof raw === 'string' ? `; there is none at ${raw} (quote a path with spaces)` : ''}.`);
+  return raw;
 }

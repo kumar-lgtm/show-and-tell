@@ -29,8 +29,8 @@ export function noteHints(a) {
   // Where it sat before a live edit (live-check.js), in case the edit changed its words.
   const place = a?.proof?.place;
   // The card or row it was in (nthOf): identical buttons differ only by that.
-  const near = cleanNth(a?.nth)?.near;
-  return { texts, box, ...(near ? { near } : {}), ...(region ? { region } : {}), ...(place ? { place } : {}) };
+  const nth = cleanNth(a?.nth), near = nth?.near;
+  return { texts, box, ...(near ? { near, of: nth.of } : {}), ...(region ? { region } : {}), ...(place ? { place } : {}) };
 }
 
 /**
@@ -93,6 +93,7 @@ export function pickTarget(selectors, hints, out) {
   const anchored = options.filter(s => anchor(s.split(' >>> ').pop()));
   const bounded = scoped.length || anchored.length;
   const roots = [];
+  let takenOut = false; // its look-alikes are here and it isn't: their words are the same, so words can't find it
   for (const sel of anchored.length ? anchored : options) {
     const steps = sel.split(' >>> '), path = steps.pop();
     let root = document, dx = 0, dy = 0;
@@ -123,6 +124,15 @@ export function pickTarget(selectors, hints, out) {
     // A host known only by its place may be another one by now: its words have to agree.
     const known = place && place.selector === sel && place.count === list.length;
     if (!known && wants.length && steps.some((s) => s.includes(':nth-')) && !list.some((n) => { const own = wordsOf(n); return own && wants.some((w) => own.includes(w) || w.includes(own)); })) { review('missing'); roots.pop(); continue; }
+    // The only one left of several, and not in the card the note names: a neighbour, not the one it was on.
+    if (list.length === 1 && !known && near && hints.of > 1) {
+      let up = list[0].parentElement, its = false;
+      for (; up && up.tagName !== 'BODY' && !its; up = up.parentElement) {
+        const head = up.querySelector('h1,h2,h3,h4,h5,h6,legend,caption,figcaption');
+        its = [head && head.textContent, up.getAttribute('aria-label'), up.textContent].some((t) => t && norm(t).slice(0, 60).trim() === near);
+      }
+      if (!its) { review('missing'); takenOut = true; roots.pop(); continue; }
+    }
     if (list.length === 1) { if (isFrame(list[0]) && !inside(list[0])) review('frame'); return chosen(list[0], sel, list); }
     // Same path, same number of matches: it is still the one in that place, even
     // when its words are now what the note asked for and a look-alike kept the
@@ -155,6 +165,8 @@ export function pickTarget(selectors, hints, out) {
     // No card says what the note's did: this one was reworded, so a look-alike that
     // kept the old words is not it if something still stands where the note was.
     const reworded = near && !rows.some((r) => r.card);
+    // Fewer of them than there were, and none in its card: it has been taken out.
+    if (reworded && hints.of > list.length) { review('missing'); takenOut = true; roots.pop(); continue; }
     const rank = (r) => [r.card, reworded && r.moved <= 2 ? 1 : 0, r.words, -r.far];
     const best = rows.reduce((a, b) => { const x = rank(a), y = rank(b), i = x.findIndex((v, k) => v !== y[k]); return i >= 0 && y[i] > x[i] ? b : a; });
     // What tells it from the others, for a caller that follows it (ui.js).
@@ -165,7 +177,7 @@ export function pickTarget(selectors, hints, out) {
   // note several things at once, or the page has changed): the element whose
   // whole text is the note's words, the innermost one that says them.
   // For a scoped note, only in its component or frame, and only if one says them.
-  if (!wants.length || !document.body || !document.createTreeWalker) return null;
+  if (takenOut || !wants.length || !document.body || !document.createTreeWalker) return null;
   for (const w of wants) for (const root of bounded ? roots : [document]) {
     let found = null;
     const walker = document.createTreeWalker(root.body || root, 1);

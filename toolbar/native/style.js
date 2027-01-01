@@ -92,7 +92,9 @@ html[data-sk-picture] .sat-outline[data-kind=hover] { background: transparent; b
 #sat-root[data-single] .sat-shell::before {content:'Quick note · Click once';position:absolute;bottom:calc(100% + 8px);right:0;white-space:nowrap;background:var(--sat-bg);color:var(--sat-text);border-radius:8px;padding:6px 10px;font:500 12px system-ui;pointer-events:none}
 #sat-root[data-single]:has(.sat-note) .sat-shell::before{content:none}
 /* ---- the comment box ---- */
-#sat-root .sat-note { position: fixed; z-index: ${LEVEL.note}; box-sizing: border-box; width: 312px; max-width: calc(100vw - 24px); max-height: calc(100dvh - 24px); overflow: auto; padding: 10px; border-radius: 16px; background: var(--sat-bg); color: var(--sat-text); font: 400 13px/1.45 ${FONT}; text-align: left; }
+/* A dialog library can turn the pointer off for everything in <body> but its own dialog. */
+#sat-root :is(.sat-note, .sat-marker, .sat-moving, .sat-shell, .sat-settings, [role=menu]) { pointer-events: auto; }
+#sat-root .sat-note { position: fixed; z-index: ${LEVEL.note}; box-sizing: border-box; width: 312px; max-width: calc(100vw - 24px); max-height: calc(100dvh - 24px); overflow: auto; padding: 10px; border-radius: 16px; background: var(--sat-bg); color: var(--sat-text); box-shadow: 0 8px 28px rgba(${INK_RGB},.28), 0 0 0 1px var(--sat-line); font: 400 13px/1.45 ${FONT}; text-align: left; }
 #sat-root .sat-about { display: flex; align-items: center; gap: 4px; min-height: 28px; margin: 0 0 6px; }
 #sat-root .sat-what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sat-soft); font: 500 12px/1.4 ${FONT}; }
 #sat-root .sat-pick { flex: 0 1 auto; display: flex; align-items: center; gap: 2px; min-width: 0; min-height: 28px; margin: 0 auto 0 -6px; padding: 0 4px 0 6px; border: 0; border-radius: 8px; background: transparent; color: var(--sat-soft); text-align: left; cursor: pointer; }
@@ -138,7 +140,7 @@ html[data-sk-picture] .sat-outline[data-kind=hover] { background: transparent; b
 #sat-root .sat-step:hover { background: var(--sat-over); }
 #sat-root .sat-step[aria-disabled=true] { opacity: .38; cursor: default; }
 #sat-root .sat-quote { margin: 0 0 6px; padding: 6px 8px; border: 0; border-radius: 8px; background: var(--sat-raised); color: var(--sat-soft); font: 400 12px/1.4 ${FONT}; max-height: 52px; overflow: auto; overflow-wrap: anywhere; }
-#sat-root .sat-field { display: block; box-sizing: border-box; width: 100%; min-height: 72px; max-height: 40dvh; margin: 0; padding: 8px 10px; resize: vertical; border: 1px solid var(--sat-line); background: var(--sat-raised); color: var(--sat-text); font: 400 13px/1.45 ${FONT}; }
+#sat-root .sat-field { display: block; box-sizing: border-box; width: 100%; min-height: 72px; max-height: 40dvh; margin: 0; padding: 8px 10px; resize: vertical; field-sizing: content; border: 1px solid var(--sat-line); border-radius: 8px; background: var(--sat-raised); color: var(--sat-text); font: 400 13px/1.45 ${FONT}; }
 #sat-root .sat-field::placeholder { color: var(--sat-soft); opacity: 1; }
 #sat-root .sat-said { margin: 0; padding: 2px 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--sat-text); }
 #sat-root .sat-why { margin: 6px 0 0; color: var(--sat-soft); font-size: 12px; }
@@ -157,4 +159,9 @@ html[data-sk-picture] .sat-outline[data-kind=hover] { background: transparent; b
   #sat-root .sat-choice label, #sat-root .sat-check, #sat-root .sat-actions button { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) { .sat-tool:hover .sat-tip { transition: none; } }
+/* Edges here are shadows, which a high-contrast theme takes away. */
+@media (forced-colors: active) {
+  #sat-root .sat-note, #sat-root .sat-shell, .sat-peek, #sat-root [data-annotation-marker], #sat-root [role=menu], #sat-root .sat-settings { border: 1px solid CanvasText; }
+  #sat-root [aria-pressed=true], #sat-root [aria-selected=true] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+}
 `;

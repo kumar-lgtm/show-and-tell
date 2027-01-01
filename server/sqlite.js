@@ -31,4 +31,7 @@ export function quietSqliteWarning() {
 }
 
 quietSqliteWarning();
-export const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
+let sqlite;
+try { sqlite = createRequire(import.meta.url)('node:sqlite'); }
+catch (e) { throw e.code === 'ERR_UNKNOWN_BUILTIN_MODULE' ? new Error(`Show and tell needs Node 22.13 or newer. This is Node ${process.versions.node}.`) : e; }
+export const { DatabaseSync } = sqlite;

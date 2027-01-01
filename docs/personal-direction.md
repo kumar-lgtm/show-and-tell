@@ -1,6 +1,6 @@
 # Personal review controls
 
-Start in the dev checkout with Node 22.5 or newer. These controls apply to
+Start in the dev checkout with Node 22.13 or newer. These controls apply to
 live Send on trusted local projects. Keep a separate project name for each
 checkout and use a separate [Git revision](revisions.md) when you want to
 compare code changes before they reach your original.

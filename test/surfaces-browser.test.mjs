@@ -85,7 +85,9 @@ test('reviewing a drawing, projected parts, isolated frames and virtual rows', {
   assert.equal(rect.surface.color,'#ef2233');
   assert.deepEqual(rect.surface.local,[.5,.5]);
   await p.waitForFunction(n=>steps>n,count);
-  assert.ok((await ticks())[2]-stamp<200);
+  // The page's clock is the real one: a time behind performance.now() slows every tween from here on.
+  assert.ok(await p.evaluate(()=>performance.now()-window.stamp<200));
+  assert.ok((await ticks())[2]>stamp);
   await position(rect,40,40);
   await p.evaluate(()=>{window.dx=20;});
   await position(rect,60,40);

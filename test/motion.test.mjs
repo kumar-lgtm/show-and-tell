@@ -47,7 +47,7 @@ function fakeWindow() {
   new Function('window',drawingScript())(w);
   return {w,tick(time) {const batch=[...queue.values()];queue.clear();for(const fn of batch)fn(time);}};
 }
-test('a held WebGPU callback keeps its timestamp, other frames and cancellations', () => {
+test('a held WebGPU callback stops, comes back at the real time, and leaves other frames and cancellations alone', () => {
   const {w,tick}=fakeWindow(), ctx=new w.GPUCanvasContext();
   ctx.canvas={};
   const times=[];
@@ -59,11 +59,12 @@ test('a held WebGPU callback keeps its timestamp, other frames and cancellations
   tick(20); tick(30); tick(1000);
   assert.equal(ui,4);assert.deepEqual(times,[10]);
   w.__SAT_DRAW__.hold(ctx.canvas,false);tick(1010);
-  assert.deepEqual(times,[10,20]);
+  // As after another tab: a time that lags performance.now() would slow every tween from here on.
+  assert.deepEqual(times,[10,1010]);
   w.__SAT_DRAW__.hold(ctx.canvas,true);tick(1020);
   w.__SAT_DRAW__.hold(ctx.canvas,false);
   w.cancelAnimationFrame(id);tick(1030);
-  assert.deepEqual(times,[10,20]);
+  assert.deepEqual(times,[10,1010]);
 });
 
 test('an animation that paints multiple canvases and a one-shot callback are never suspended together', () => {

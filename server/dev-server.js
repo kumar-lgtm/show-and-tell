@@ -134,7 +134,7 @@ function makeServer(entry) {
       }
       else for (const refresh of entry.refreshers) refresh();
     }
-    app.handler(req, res);
+    app.handler(req, res).catch((e) => { entry.log?.error?.(`show-and-tell: ${e.message}`); if (!res.headersSent) res.writeHead(500); res.end(); });
   });
 }
 

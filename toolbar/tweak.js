@@ -26,6 +26,7 @@
  *
  * NO BACKTICKS in the CSS below (it is a template literal).
  */
+import { putBack } from './inline-style.js';
 import { nthOf, visibleTarget, selectorOf, cssName, pageRect, onPage, watchFrames } from './selector.js';
 import { createHost, markChrome, slotPanel, placeToast, placeNearToolbar, freeArea, revealRect, releaseSurface, scheduleInsets, Z, failMessage, focusLost, focusMode } from './ui.js';
 import { viewport } from './viewport.js';
@@ -83,13 +84,23 @@ function wordsOf(el) {
 /** Every style rule in same-origin sheets that applies now (media, supports), ours excluded. */
 function pageRules(root = document) {
   const out = [];
-  const walk = (rules, sheet) => {
+  const layers = new Map(); // full name → its place in the order the page names them
+  let unnamed = 0;
+  const layerOf = (name, within) => { const full = within + (name || ` ${++unnamed}`) + '.'; if (!layers.has(full)) layers.set(full, layers.size); return full; };
+  const walk = (rules, sheet, within = '', layer = '') => {
     for (const rule of rules) {
-      if (rule.selectorText != null && rule.style) out.push({ selector: rule.selectorText, style: rule.style, sheet });
-      else if (rule.cssRules) {
+      const kind = rule.constructor?.name;
+      if (kind === 'CSSLayerStatementRule') { for (const name of rule.nameList) layerOf(name, layer); continue; }
+      if (kind === 'CSSLayerBlockRule') { walk(rule.cssRules, sheet, within, layerOf(rule.name, layer)); continue; }
+      // Declarations after a nested rule, and the nested rules themselves, belong to the rule around them.
+      const selector = rule.selectorText == null ? within : !within ? rule.selectorText : rule.selectorText.includes('&') ? rule.selectorText.replaceAll('&', `:is(${within})`) : `:is(${within}) ${rule.selectorText}`;
+      if (rule.style && selector && (rule.selectorText != null || kind === 'CSSNestedDeclarations')) {
+        out.push({ selector, style: rule.style, sheet, layer: layer && layers.get(layer) });
+        if (rule.cssRules?.length) walk(rule.cssRules, sheet, selector, layer);
+      } else if (rule.cssRules) {
         if (rule.media && rule.conditionText != null && rule.constructor?.name === 'CSSMediaRule' && !matchMedia(rule.conditionText).matches) continue;
         if (rule.constructor?.name === 'CSSSupportsRule' && !CSS.supports(rule.conditionText)) continue;
-        walk(rule.cssRules, sheet);
+        walk(rule.cssRules, sheet, within, layer);
       }
     }
   };
@@ -205,7 +216,8 @@ function readValues(el, prop) {
     case 'gap': return [f(cs.rowGap), f(cs.columnGap)];
     case 'background-color': return [normColour(cs.backgroundColor)];
     case 'color': return [normColour(cs.color)];
-    case 'border-radius': return [f(cs.borderTopLeftRadius), f(cs.borderTopRightRadius), f(cs.borderBottomRightRadius), f(cs.borderBottomLeftRadius)];
+    // A percentage stays one in the computed style: 50% of a 40px avatar is 20px, not 50.
+    case 'border-radius': return [cs.borderTopLeftRadius, cs.borderTopRightRadius, cs.borderBottomRightRadius, cs.borderBottomLeftRadius].map((v) => (/^[\d.]+%/.test(v) ? r2((parseFloat(v) / 100) * el.offsetWidth) : f(v)));
   }
   return [];
 }
@@ -214,6 +226,8 @@ function partsOf(prop, vals) {
   if (prop.key === 'padding') return [{ part: 'v', label: 'top and bottom', value: vals[0] }, { part: 'h', label: 'left and right', value: vals[1] }];
   return [{ part: 'all', label: '', value: vals[0] }];
 }
+/** One part back to how it was, each side its own. */
+const backPart = (prop, vals, part, from) => (prop.key !== 'padding' ? from : part === 'v' ? [from[0], vals[1], from[2], vals[3]] : [vals[0], from[1], vals[2], from[3]]);
 function withPart(prop, vals, part, v) {
   if (prop.key === 'padding') return part === 'v' ? [v, vals[1], v, vals[3]] : [vals[0], v, vals[2], v];
   if (prop.key === 'gap') return [v, v];
@@ -350,18 +364,24 @@ export function createTweak({ endpoint, sessionId, context }) {
     if (!o) { const orig = document.createElement('div'); const attr = el.getAttribute('style'); if (attr != null) orig.setAttribute('style', attr); o = { attr, orig, painted: new Map() }; originals.set(el, o); }
     return o;
   }
+  /** Has the page changed this style itself since we last wrote it? From then on only our own values come off. */
+  function noticed(el, o) { if (o.last !== undefined && el.getAttribute('style') !== o.last) o.moved = true; }
   function restore(el, longhands) {
     const o = originals.get(el); if (!o) return;
+    noticed(el, o);
     for (const lh of longhands) o.painted.delete(lh);
-    if (o.attr == null) el.removeAttribute('style'); else el.setAttribute('style', o.attr);
+    if (!o.moved) { if (o.attr == null) el.removeAttribute('style'); else el.setAttribute('style', o.attr); }
+    else putBack(el, o.attr, longhands);
     for (const [lh, v] of o.painted) el.style.setProperty(lh, v, 'important');
+    o.last = el.getAttribute('style');
     if (!o.painted.size) originals.delete(el);
   }
   function paint(d) {
     const prop = propOf(d.property);
     const vals = prop.kind === 'colour' ? d.toVals : d.toVals.map((v) => (prop.key === 'font-weight' ? String(v) : pxs(v)));
-    const o = remember(d.el);
+    const o = remember(d.el); noticed(d.el, o);
     prop.longhands.forEach((lh, i) => { const v = vals[Math.min(i, vals.length - 1)]; o.painted.set(lh, v); d.el.style.setProperty(lh, v, 'important'); });
+    o.last = d.el.getAttribute('style');
   }
   function unpaint(el, prop) { restore(el, prop.longhands); }
   function restoreAll() { for (const el of [...originals.keys()]) restore(el, [...originals.get(el).painted.keys()]); }
@@ -382,7 +402,7 @@ export function createTweak({ endpoint, sessionId, context }) {
   // A component's or a frame's own sheets style what is in it; the page's do not.
   const rulesFor = (el) => { const root = el.getRootNode(); return root === document || !root.styleSheets ? scales?.rules || [] : pageRules(root); };
   /**
-   * The rule that wins for `names` on `node`, by specificity then order:
+   * The rule that wins for `names` on `node`, by !important, layer, specificity, then order:
    * `any` over every rule, `rest` over those not tied to :hover or :focus.
    */
   function winningRule(rules, node, names) {
@@ -397,9 +417,13 @@ export function createTweak({ endpoint, sessionId, context }) {
         const s = part.trim(); if (!s) continue;
         let ok = false; try { ok = node.matches(s); } catch { /* selector the engine rejects */ }
         if (!ok) continue;
-        const hit = { sp: specificity(s), selector: s, sheet: r.sheet, name, value, transient: TRANSIENT_STATE.test(s) };
-        if (!any || compareSpecificity(hit.sp, any.sp) >= 0) any = hit;
-        if (!hit.transient && (!rest || compareSpecificity(hit.sp, rest.sp) >= 0)) rest = hit;
+        const loud = r.style.getPropertyPriority(name) === 'important';
+        // Rules in no layer beat every layer, and a later layer beats an earlier one. For !important it is the other way round.
+        const at = r.layer === '' || r.layer == null ? Infinity : r.layer;
+        const hit = { sp: specificity(s), loud, layer: loud ? -at : at, selector: s, sheet: r.sheet, name, value, transient: TRANSIENT_STATE.test(s) };
+        const beats = (o) => !o || (hit.loud !== o.loud ? hit.loud : hit.layer !== o.layer ? hit.layer > o.layer : compareSpecificity(hit.sp, o.sp) >= 0);
+        if (beats(any)) any = hit;
+        if (!hit.transient && beats(rest)) rest = hit;
       }
     }
     return { any, rest };
@@ -434,13 +458,14 @@ export function createTweak({ endpoint, sessionId, context }) {
   }
 
   function setValue(el, prop, vals) {
+    rejoin();
     const key = keyOf(el, prop.key);
     const prev = drafts.get(key) || null;
     const fromVals = prev ? prev.fromVals : valuesOf(el, prop);
     undoStack.push({ key, prev: prev && { ...prev } });
     if (sameVals(vals, fromVals)) { drafts.delete(key); unpaint(el, prop); }
     else {
-      const d = prev ? { ...prev, toVals: vals } : { key, el, playhead: playhead(el),
+      const d = prev ? { ...prev, toVals: vals, sent: undefined, scales: prev.scales || scales } : { key, el, playhead: playhead(el),
         original: { context: context?.({}, el), viewport: viewport(), url: location.href, sessionId, nth: nthOf(el) },
         property: prop.key, fromVals, toVals: vals, selector: cssName(el), path: selectorOf(el), words: wordsOf(el), ruleSource: ruleSource(el, prop), scales };
       drafts.set(key, d); paint(d);
@@ -462,8 +487,42 @@ export function createTweak({ endpoint, sessionId, context }) {
     changed();
   }
   function undoAll() { for (const d of [...drafts.values()]) unpaint(d.el, propOf(d.property)); drafts.clear(); undoStack.length = 0; changed(); }
+  // Kept in this tab over a reload, which a dev server does by itself on many a save.
+  const KEPT = () => 'sat-tweaks:' + (window.__SAT_PROJECT__ || '');
+  function keep() {
+    try {
+      if (!drafts.size) { sessionStorage.removeItem(KEPT()); return; }
+      sessionStorage.setItem(KEPT(), JSON.stringify([...drafts.values()].map(({ el, key, scales: s, ...d }) => ({ ...d, tag: el.localName, sent: payloadOf({ el, key, scales: s, ...d }) }))));
+    } catch { /* full or blocked: this page only */ }
+  }
+  function locate(d) {
+    try {
+      const nth = d.original.nth?.nth, all = [...document.querySelectorAll(d.path)].filter((n) => !n.closest(CHROME)), at = all[(nth?.index || 1) - 1];
+      return at && wordsOf(at) === d.words && all.length === (nth?.of || 1) ? at : null;
+    } catch { return null; } // a path into a component
+  }
+  /** An app can draw its page after we start: look again for the ones that had no element. */
+  function rejoin() {
+    for (const [key, d] of [...drafts]) {
+      if (!d.sent || d.el.isConnected) continue;
+      const el = locate(d); if (!el) continue;
+      const next = { ...d, el, key: keyOf(el, d.property) };
+      drafts.delete(key); if (!drafts.has(next.key)) { drafts.set(next.key, next); if (active) paint(next); }
+    }
+  }
+  /** Put them back on their elements. One that isn't found keeps its place in the list, and saves as it was. */
+  function bringBack() {
+    let list = []; try { list = JSON.parse(sessionStorage.getItem(KEPT()) || '[]'); } catch { /* unreadable */ }
+    for (const { tag, ...d } of Array.isArray(list) ? list : []) {
+      if (!propOf(d.property) || !Array.isArray(d.toVals) || !Array.isArray(d.fromVals) || !d.original || !d.sent) continue;
+      const el = locate(d) || document.createElement(/^[a-z][\w-]*$/.test(tag) ? tag : 'div'), key = keyOf(el, d.property);
+      drafts.set(key, { ...d, key, el });
+    }
+    if (drafts.size) changed();
+  }
   /** The note's payload: what the agent acts on. */
   function payloadOf(d) {
+    if (!d.scales && d.sent) return d.sent; // from before a reload
     const prop = propOf(d.property);
     // The scale the draft was made against: Send can save it after Tweak is off.
     const to = tokenInfo(prop, d.toVals, d.scales), from = tokenInfo(prop, d.fromVals, d.scales);
@@ -506,6 +565,8 @@ export function createTweak({ endpoint, sessionId, context }) {
       } catch { failed++; status = 0; }
     }
     saving = false;
+    // With Tweak off nothing else takes the preview off: what the agent writes has to show.
+    if (!active) for (const d of list) if (!drafts.has(d.key)) unpaint(d.el, propOf(d.property));
     if (failed) error = failMessage(status, 'save').replace('Your text is kept', 'Your tweaks are kept');
     if (count) document.dispatchEvent(new CustomEvent('show-and-tell:annotations-refresh'));
     if (!drafts.size && view === 'review') view = 'strip';
@@ -648,7 +709,7 @@ export function createTweak({ endpoint, sessionId, context }) {
   };
   const onKey = (e) => {
     if (e.key !== 'Escape' || !active) return;
-    if (picker) { closePicker(true); } else if (target) { close(); } else if (view === 'review') { view = 'strip'; wantSlot(); renderBar(); } else return;
+    if (picker) { closePicker(true); } else if (target) { close(); } else if (view === 'review') { view = 'strip'; wantSlot(); renderBar(); } else return; // nothing of its own open: native/index.js leaves Tweak, once nothing else wants the key
     e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation?.();
   };
   const onInsets = () => { schedule(); if (target && !panel.hidden && !phone()) placePanel(); if (picker) placePicker(); };
@@ -948,7 +1009,7 @@ export function createTweak({ endpoint, sessionId, context }) {
     const wl = document.createElement('span'); wl.textContent = `Reset to ${prop.kind === 'colour' ? colourName(fromPart.value) : prop.key === 'font-weight' ? fromPart.value : pxs(fromPart.value)}`;
     const ws = document.createElement('span'); ws.textContent = fromHit ? (fromHit.token ? tokenLabel(fromHit.token) : '') : prop.kind === 'colour' && transparent(fromPart.value) ? '' : 'Off scale';
     was.append(wl, ws);
-    was.onclick = (ev) => { ev.stopPropagation(); choose(prop, part.part, fromPart.value); };
+    was.onclick = (ev) => { ev.stopPropagation(); choose(prop, part.part, null, true); };
     pick.append(was);
     // A free value is allowed; it says Off scale unless it lands on one.
     const free = document.createElement('form'); free.className = 'free';
@@ -981,11 +1042,11 @@ export function createTweak({ endpoint, sessionId, context }) {
     if (!Number.isFinite(n)) n = scales.res.freeLength(t) ?? NaN;
     return Number.isFinite(n) && n >= 0 && n <= 2000 ? r2(n) : null;
   }
-  function choose(prop, part, value) {
+  function choose(prop, part, value, reset = false) {
     if (!target) return;
     const d = drafts.get(keyOf(target, prop.key));
     const vals = d ? d.toVals : valuesOf(target, prop);
-    setValue(target, prop, withPart(prop, vals, part, value));
+    setValue(target, prop, reset ? backPart(prop, vals, part, d ? d.fromVals : vals) : withPart(prop, vals, part, value));
     // One value is one choice: the picker closes. Padding has two sides to
     // set, so it stays open for the other one (Esc or the field closes it).
     if (partsOf(prop, vals).length < 2) closePicker(true);
@@ -1016,6 +1077,7 @@ export function createTweak({ endpoint, sessionId, context }) {
 
   // ---- state out ----
   function changed() {
+    keep();
     if (target && !panel.hidden) { const focusProp = root.activeElement?.closest?.('.prop')?.dataset.prop; renderPanel(); if (picker) { picker.field = panel.querySelector(`.prop[data-prop="${picker.prop}"] .field`); renderPicker(); } else if (focusProp) panel.querySelector(`.prop[data-prop="${focusProp}"] .field`)?.focus({ preventScroll: true }); }
     if (!count() && view === 'review') view = 'strip';
     wantSlot(); if (!bar.hidden) renderBar();
@@ -1035,7 +1097,7 @@ export function createTweak({ endpoint, sessionId, context }) {
     active = next;
     if (active) {
       if (window.__SAT_EDIT__?.active) window.__SAT_EDIT__.toggle(false);
-      scales = null; error = '';
+      scales = null; error = ''; rejoin();
       for (const d of drafts.values()) if (onPage(d.el)) paint(d);
       listen(true);
     } else {
@@ -1052,10 +1114,9 @@ export function createTweak({ endpoint, sessionId, context }) {
   document.addEventListener('transitionend', (e) => { if (e.propertyName === 'width' && !bar.hidden && view === 'strip' && e.target?.matches?.('[data-sat-toolbar] .sat-shell')) renderBar(); }, true);
   // Only one of Edit text and Tweak is ever on.
   document.addEventListener('show-and-tell:edit-change', () => { if (active && window.__SAT_EDIT__?.active) toggle(false); });
-  // A new page: drop what is no longer on it.
+  // A new page: its panel closes. Tweaks not saved yet stay listed, and are saved for the page they were made on.
   document.addEventListener('show-and-tell:route', () => {
     if (target && !onPage(target)) close();
-    for (const [k, d] of drafts) if (!onPage(d.el)) drafts.delete(k);
     changed();
   });
   const api = {
@@ -1086,6 +1147,7 @@ export function createTweak({ endpoint, sessionId, context }) {
     setSession(id) { if (id) sessionId = id; },
   };
   window.__SAT_TWEAK__ = api;
+  bringBack();
   document.dispatchEvent(new CustomEvent('show-and-tell:tweak-change', { detail: { active, count: 0 } }));
   return api;
 }

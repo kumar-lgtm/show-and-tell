@@ -21,6 +21,7 @@ import { readFileSync, realpathSync, statSync, lstatSync, openSync, fstatSync, c
 import { join, extname } from 'node:path';
 import { sourceFiles } from './apply.js';
 import { START, END } from './loader-strip.js';
+import { named } from './entities.js';
 
 const MAX_BYTES = 1024 * 1024;
 export const JS_EXT = new Set(['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.mts', '.cts']);
@@ -63,14 +64,10 @@ function decodeJs(raw) {
   });
 }
 
-const ENTITIES = {
-  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', rsquo: '’', lsquo: '‘', ldquo: '“', rdquo: '”',
-  mdash: '—', ndash: '–', hellip: '…', copy: '©', reg: '®', trade: '™', middot: '·', times: '×', rarr: '→', larr: '←', bull: '•',
-};
 export function decodeHtml(raw) {
-  return raw.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) => {
+  return raw.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+\d*);/gi, (m, e) => {
     if (e[0] === '#') { const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10); try { return String.fromCodePoint(n); } catch { return m; } }
-    return ENTITIES[e.toLowerCase()] ?? m;
+    return named(e) ?? m;
   });
 }
 
@@ -652,7 +649,7 @@ export function scanHtml(text, { base = 0, mask = null, jsx = false, braces = fa
       if (!copyAttr && !dataCopy) continue;
       units.push(withParts({
         kind: 'html-attr', quote: a.quote, start: a.start + base, end: a.end + base, raw: a.value, text: collapse(decodeHtml(a.value)),
-        attr: a.name, tag: tagName, section: ctx.section, hidden: ctx.hidden, dataAttr: dataCopy && !copyAttr, ...(braces ? { braces: true } : {}),
+        attr: a.name, tag: tagName, ...(tagName === 'meta' ? { meta: get('name')?.value || get('property')?.value || '' } : {}), section: ctx.section, hidden: ctx.hidden, dataAttr: dataCopy && !copyAttr, ...(braces ? { braces: true } : {}),
       }, a.start, a.end));
     }
     i = j + 1;

@@ -88,7 +88,7 @@ test('the comment box sits beside its target and always whole on screen', () => 
 /** A store as a browser would have it, and the review server's own handler behind `request`. */
 function setup(label, { name = uniqueName(label), who = 'Ana', data = {} } = {}) {
   const net = { down: false, status: 0, calls: [], hold: null };
-  const storage = { getItem: (k) => data[k] ?? null, setItem: (k, v) => { data[k] = v; }, removeItem: (k) => { delete data[k]; } };
+  const storage = { getItem: (k) => data[k] ?? null, setItem: (k, v) => { if (net.full) throw new Error('QuotaExceededError'); data[k] = v; }, removeItem: (k) => { delete data[k]; } };
   let path = '/', changes = 0;
   const request = async (url, init = {}) => {
     const rest = url.slice('http://kit/'.length); net.calls.push(`${init.method || 'GET'} ${rest.replace(/(ann|ses)_\w+/g, '$1')}`);
@@ -123,6 +123,53 @@ test('with the server away it waits in this browser, over a reload, and goes whe
   assert.deepEqual(texts(again.notes.list()), ['Offline'], 'drawn before any server answers');
   again.notes.setSession(await again.session()); await again.notes.retry();
   assert.deepEqual(texts(await again.server()), ['Offline']); assert.equal(again.notes.waiting, 0);
+});
+
+test('closed notes are history: only open ones use up a project\'s room', async () => {
+  const { openDb } = await import('../server/store.js');
+  const s = setup('native-room'); s.notes.setSession(await s.session()); await s.notes.add(note('The first'));
+  const db = openDb(s.name), { sql } = { sql: db.prepare('SELECT * FROM ag_annotations').get() }, cols = Object.keys(sql);
+  const fill = (status, count, tag) => { const put = db.prepare(`INSERT INTO ag_annotations (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`); db.exec('BEGIN'); for (let i = 0; i < count; i++) put.run(...cols.map((c) => (c === 'id' ? `ann_${tag}${i}` : c === 'client_id' ? `${tag}${i}` : c === 'status' ? status : sql[c]))); db.exec('COMMIT'); };
+  fill('resolved', 2500, 'old');
+  const saved = await s.notes.add(note('After 2,500 closed ones')); assert.match(saved?.id || '', /^ann_/);
+  fill('pending', 1998, 'open');
+  assert.equal(await s.notes.add(note('One too many')), null);
+  assert.equal(stateOf(s.notes.list().find((x) => x.comment === 'One too many')), 'refused');
+});
+
+test('two tabs share what is waiting: a note taken back, reworded or sent in one is that in the other', async () => {
+  const a = setup('native-tabs'); a.notes.setSession(await a.session()); a.net.down = true;
+  await a.notes.add(note('Take me back')); await a.notes.add(note('First words')); await a.notes.add(note('Left alone'));
+  const b = setup('native-tabs', { name: a.name, data: a.data }); // opened while the server is away
+  assert.equal(b.notes.waiting, 3);
+  const [gone, reworded] = a.notes.list(); await a.notes.remove(gone.id); await a.notes.edit(reworded.id, 'Better words');
+  b.notes.follow(); assert.deepEqual(texts(b.notes.list()), ['Better words', 'Left alone'], 'the other tab shows it');
+  b.notes.setSession(await b.session()); await b.notes.retry();
+  assert.deepEqual(texts(await b.server()), ['Better words', 'Left alone']);
+  a.net.down = false; await a.notes.retry(); await a.notes.refresh();
+  assert.deepEqual(texts(await a.server()), ['Better words', 'Left alone']); assert.equal(a.notes.waiting, 0);
+  assert.deepEqual(texts(a.notes.list()), ['Better words', 'Left alone']);
+});
+
+test('a page that clears its own storage does not take a waiting note with it', async () => {
+  const s = setup('native-wiped'); s.notes.setSession(await s.session()); s.net.down = true; await s.notes.add(note('Still here'));
+  for (const k of Object.keys(s.data)) delete s.data[k];
+  s.notes.follow(); assert.deepEqual(texts(s.notes.list()), ['Still here']);
+  s.net.down = false; await s.notes.retry(); assert.deepEqual(texts(await s.server()), ['Still here']);
+});
+
+test('taken back in another tab while it is on its way: it does not stay on the server', async () => {
+  const a = setup('native-midway'); a.notes.setSession(await a.session()); a.net.down = true; await a.notes.add(note('On its way'));
+  const b = setup('native-midway', { name: a.name, data: a.data }); b.notes.setSession(await b.session());
+  let go; b.net.hold = new Promise((r) => { go = r; }); const sent = b.notes.retry();
+  await a.notes.remove(a.notes.list()[0].id); go(); await sent; await b.notes.refresh();
+  assert.deepEqual((await b.server()).filter((x) => x.status === 'pending'), []); assert.deepEqual(b.notes.list(), []);
+});
+
+test('a note the browser has no room for says so until the server has it', async () => {
+  const s = setup('native-full'); s.notes.setSession(await s.session()); s.net.down = true; s.net.full = true;
+  const n1 = note('No room'); await s.notes.add(n1); assert.equal(s.notes.loose(n1.id), true);
+  s.net.full = false; s.net.down = false; await s.notes.retry(); assert.equal(s.notes.loose(n1.id), false);
 });
 
 test('a refusal is not sent again by itself; a shorter note is', async () => {

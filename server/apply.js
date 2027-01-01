@@ -201,8 +201,97 @@ export function minimalSplice(m, F, T) {
   return { start: at, end: at, text: mid + ' ' };
 }
 
+/**
+ * How many lines above and below hold the rest of the passage an edit is in: as
+ * far as the tag of the block around it. A visitor's edit is shown with all of
+ * it. Two edits, to the start and the end of one long sentence, would otherwise
+ * each look right beside lines that don't show the other (remember, below).
+ */
+const BLOCK_TAG = /<\/?(?:address|article|aside|blockquote|body|button|caption|dd|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|header|hr|html|legend|li|main|nav|ol|option|p|pre|section|summary|table|tbody|td|template|tfoot|th|thead|tr|ul)\b/gi;
+const PASSAGE_SIDE = 100;
+const KEY = /^([^\S\n]*)(?:-\s+)*(?:(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s#'"-][^#]*?):(?=\s|$)|-(?=\s|$))\s*(.*)$/;
+/** A YAML entry with all of its value: a folded or quoted one runs over lines, and some of those can look like keys. [start, end], or null outside any. */
+function yamlEntry(text, at) {
+  const lines = text.split('\n'), starts = []; let n = 0; for (const l of lines) { starts.push(n); n += l.length + 1; }
+  const indent = (l) => l.search(/\S|$/), blank = (l) => !l.trim(), keyIn = (l) => KEY.exec(l.replace(/\r$/, ''));
+  for (let i = 0; i < lines.length; i++) {
+    const key = keyIn(lines[i]); if (!key) continue;
+    const own = key[1].length; let value = key[2].replace(/^(?:[&!]\S*(?:\s+|$))+/, ''), last = i;
+    if (!value || value[0] === '#') { // the value can start on the line below
+      let next = i + 1; while (next < lines.length && blank(lines[next])) next++;
+      if (next < lines.length && indent(lines[next]) > own && /^\s*["']/.test(lines[next]) && !keyIn(lines[next])) { value = lines[next].trim(); last = next; }
+    }
+    if (/^[|>][-+\d]*\s*(?:#.*)?$/.test(value)) { while (last + 1 < lines.length && (blank(lines[last + 1]) || indent(lines[last + 1]) > own)) last++; }
+    else if (/^["']/.test(value)) {
+      const q = value[0], shut = (l) => (q === '"' ? l.replace(/\\./g, '') : l.replace(/''/g, '')).includes(q);
+      if (!shut(value.slice(1))) while (last + 1 < lines.length && !shut(lines[++last]));
+    } else while (last + 1 < lines.length && !blank(lines[last + 1]) && indent(lines[last + 1]) > own && !keyIn(lines[last + 1])) last++;
+    const end = starts[last] + lines[last].length;
+    if (at <= end) return at >= starts[i] ? [starts[i], end] : null;
+    i = last;
+  }
+  return null;
+}
+/** The text between two `mark`s that `at` is in: a triple-quoted value in TOML. */
+function between(text, at, mark) {
+  let open = -1, n = 0; for (let i = text.indexOf(mark); i >= 0 && i < at; i = text.indexOf(mark, i + mark.length)) { open = i; n++; }
+  const shut = n % 2 ? text.indexOf(mark, at) : -1;
+  return shut < 0 ? null : [open, shut + mark.length];
+}
+
+/** The quoted CSV cell `at` is in. A quote opens one only at the start of a field, and a doubled one is a quote in the words. */
+function csvCell(text, at) {
+  for (let i = text.indexOf('"'); i >= 0 && i < at; i = text.indexOf('"', i)) {
+    if (i && !/[,;\t\n]/.test(text[i - 1])) { i++; continue; }
+    let end = i + 1; for (;;) { end = text.indexOf('"', end); if (end < 0) return null; if (text[end + 1] !== '"') break; end += 2; }
+    if (at <= end) return [i, end + 1];
+    i = end + 1;
+  }
+  return null;
+}
+/** A line with the ones a trailing backslash joins to it. */
+function joined(text, start, end) {
+  const more = (s) => /(?:^|[^\\])(?:\\\\)*\\\r?$/.test(s);
+  let from = text.lastIndexOf('\n', start - 1) + 1, to = text.indexOf('\n', end); if (to < 0) to = text.length;
+  while (from > 0) { const up = text.lastIndexOf('\n', from - 2) + 1; if (!more(text.slice(up, from - 1))) break; from = up; }
+  while (to < text.length && more(text.slice(text.lastIndexOf('\n', to - 1) + 1, to))) { const next = text.indexOf('\n', to + 1); to = next < 0 ? text.length : next; }
+  return [from, to];
+}
+/** The value an edit in a data file is in, or null for a file that only blank lines divide. */
+function dataEntry(ext, text, start, end) {
+  const line = [start, end];
+  if (ext === '.json') return line; // a value is on one line
+  if (ext === '.yaml' || ext === '.yml') return yamlEntry(text, start);
+  if (ext === '.csv') return csvCell(text, start) || line;
+  if (ext === '.toml') return between(text, start, '"""') || between(text, start, `'''`) || line;
+  if (ext === '.strings') return between(text.replace(/\\[^\n]/g, '__'), start, '"') || line;
+  if (ext === '.properties') return joined(text, start, end);
+  return null;
+}
+
+/**
+ * The lines above and below to show, as [up, down]. `whole` is how many there are:
+ * more than a person would read in a diff are cut off, and then an edit of somebody
+ * else's in the part that isn't shown has to wait (`apart`).
+ * `unit`: the string or text the edit is in, with where that starts and ends.
+ */
+function passage(rel, text, start, end, unit) {
+  const lines = (s) => s.split('\n').length - 1, before = text.slice(0, start), ext = extname(rel).toLowerCase();
+  const exact = /^(?:string|template)$/.test(unit?.kind || '') ? [unit.start, unit.end] // all of it: a page closes up the blank lines in one
+    : dataEntry(ext, text, start, end);
+  let [from, to] = exact || [];
+  if (!exact) {
+    // Markdown, templates and translation files have fewer tags to go by: to the blank line, or the tag if that is nearer.
+    const edge = /^(?:jsx|html)-text$/.test(unit?.kind || '') ? BLOCK_TAG : new RegExp(`\\n[^\\S\\n]*\\r?\\n|${BLOCK_TAG.source}`, 'gi');
+    from = [...before.matchAll(edge)].at(-1)?.index ?? 0;
+    edge.lastIndex = end; to = edge.exec(text)?.index ?? text.length; edge.lastIndex = 0;
+  }
+  const whole = [lines(text.slice(Math.min(from, start), start)), lines(text.slice(end, Math.max(to, end)))];
+  return Object.assign(whole.map((n) => Math.min(n, PASSAGE_SIDE)), { whole });
+}
+
 /** A unified diff of one splice, with `ctx` lines of context. Line endings shown without \r. */
-export function unifiedDiff(rel, before, after, start, oldEnd, newEnd, ctx = 2) {
+export function unifiedDiff(rel, before, after, start, oldEnd, newEnd, ctx = 2, [up, down] = [0, 0]) {
   const lineStart = before.lastIndexOf('\n', start - 1) + 1;
   const endOf = (text, at) => { const i = text.indexOf('\n', at); return i === -1 ? text.length : i; };
   const strip = (l) => l.replace(/\r$/, '');
@@ -210,8 +299,8 @@ export function unifiedDiff(rel, before, after, start, oldEnd, newEnd, ctx = 2) 
   const newLines = after.slice(lineStart, endOf(after, newEnd)).split('\n').map(strip);
   const all = before.split('\n').map(strip);
   const first = lineOf(before, lineStart) - 1; // 0-based
-  const pre = all.slice(Math.max(0, first - ctx), first);
-  const post = all.slice(first + oldLines.length, first + oldLines.length + ctx);
+  const pre = all.slice(Math.max(0, first - Math.max(ctx, up)), first);
+  const post = all.slice(first + oldLines.length, first + oldLines.length + Math.max(ctx, down));
   const from = first - pre.length + 1;
   return [
     `--- a/${rel}`, `+++ b/${rel}`,
@@ -319,6 +408,7 @@ export async function applyEdits(p, { ids = [], sent = false, yes = false, inclu
     if (a.kind !== 'edit' || !a.edit) { Object.assign(r, { status: 'skipped', reason: `not a text edit (${a.kind || 'feedback'})` }); continue; }
     if (!isOpen(a)) { Object.assign(r, { status: 'skipped', reason: `already ${a.status}` }); continue; }
     let from = collapse(a.edit.from), to = collapse(a.edit.to);
+    if (a.edit.breaks) { Object.assign(r, { from, status: 'skipped', reason: `the new text ${a.edit.breaks > 0 ? 'adds' : 'takes out'} a line break, which is markup. Edit by hand` }); continue; }
     Object.assign(r, { from, to });
     if (!from) { Object.assign(r, { status: 'skipped', reason: 'FROM is empty: nothing to find' }); continue; }
     if (from === to) { Object.assign(r, { status: 'skipped', reason: 'FROM and TO are the same text' }); continue; }
@@ -412,19 +502,20 @@ export async function applyEdits(p, { ids = [], sent = false, yes = false, inclu
     if (LINKISH.test(from) || LINKISH.test(to)) { if (held('changes a URL or email address')) continue; }
     else if (!certainlyCopy(rel, f.content, m.index, m.index + m[0].length, unitHere()) && held('changes a string that looks like code')) continue;
     const next = f.content.slice(0, sp.start) + sp.text + f.content.slice(sp.end);
-    r.diff = unifiedDiff(rel, f.content, next, sp.start, sp.end, sp.start + sp.text.length);
+    const around = a.viaShare ? passage(rel, f.content, sp.start, sp.end, unitHere()) : undefined;
+    r.diff = unifiedDiff(rel, f.content, next, sp.start, sp.end, sp.start + sp.text.length, 2, around);
     const hold = a.viaShare && shareHold(a, r);
     if (hold) {
       // Shown against the file as it is: no later diff may rest on one nobody has okayed.
       Object.assign(r, yes ? { status: 'skipped', reason: hold } : { status: 'apply' }, { file: rel, line });
       continue;
     }
-    const changed = lineOf(f.content, sp.start), grown = breaks(next) - breaks(f.content), undone = undoesRead(f, next, changed, grown);
+    const changed = lineOf(f.content, sp.start), grown = breaks(next) - breaks(f.content), undone = undoesRead(f, next, changed, grown) || apart(f, changed, breaks(f.content.slice(sp.start, sp.end)), around);
     if (undone) { Object.assign(r, { status: 'skipped', file: rel, line, reason: TOGETHER(undone) }); continue; }
     delete r.seal;
     f.content = next;
     shift(f, changed, grown);
-    if (a.viaShare) remember(f, a.id, r.diff);
+    if (a.viaShare) remember(f, a.id, r.diff, changed);
     scanned.delete(rel); // the spans moved: the next note in this file reads it afresh
     Object.assign(r, { status: 'apply', file: rel, line });
   }
@@ -444,7 +535,7 @@ export async function applyEdits(p, { ids = [], sent = false, yes = false, inclu
     if (r.status !== 'apply' && r.status !== 'already') continue;
     const resolution = `${r.status === 'apply' ? 'Applied' : 'Already in source'}: ${r.file}:${r.line}`;
     try {
-      await p.act('resolve', r.id, resolution);
+      await p.act('resolve', r.id, resolution, { current: true });
       if (r.status === 'apply') r.status = 'applied';
       r.resolution = resolution;
     } catch (e) { r.resolveError = e.message; if (r.status === 'apply') r.status = 'applied'; }
@@ -469,9 +560,13 @@ const placeOf = (diff) => Number(/^@@ -\d+,\d+ \+(\d+)/m.exec(diff)[1]);
 // file, in that place: the same lines somewhere else are not them. So a later edit that
 // would change any of them waits, whoever wrote it. `from` is the line an edit starts on
 // and `grown` the lines it adds, which move what was read below it.
-const remember = (f, id, diff, moved = 0) => { (f.read ||= []).push({ id, lines: shownBy(diff), line: placeOf(diff) + moved }); };
+const remember = (f, id, diff, at, moved = 0) => { (f.read ||= []).push({ id, at, lines: shownBy(diff), line: placeOf(diff) + moved }); };
 const undoesRead = (f, next, from, grown) => (f.read || []).find((r) => !linesAt(next, r.line + (r.line > from ? grown : 0), r.lines))?.id || '';
-const shift = (f, from, grown) => { for (const r of f.read || []) if (r.line > from) r.line += grown; };
+const shift = (f, from, grown) => { for (const r of f.read || []) { if (r.line > from) r.line += grown; if (r.at > from) r.at += grown; } };
+/** A visitor's edit in the same long passage as this one (at line `from`, over `span` more), where this one's diff doesn't reach. */
+// `moved`: how far edits above have pushed it down since the passage was measured.
+const apart = (f, from, span, around, moved = 0) => (around && around.whole.some((n, i) => n > around[i]) && (f.read || []).find(({ at }) =>
+  (at < from - around[0] && at >= from - around.whole[0] - Math.max(0, moved)) || (at > from + span + around[1] && at <= from + span + around.whole[1]))?.id) || '';
 /** A diff as a short code, place and context included: an okay covers what was read, where it was read. */
 export const diffCode = (diff) => createHash('sha256').update(diff).digest('hex').slice(0, 12);
 const CODE_HELD = 'held: it changes a URL, an email address or text that looks like code (a key, selector or logic). Check it with the person you work for; if they want it, re-run with --include-code <this id>';
@@ -537,19 +632,20 @@ function planCopyEdits(notes, { files, textOf, allowCode = new Set(), shareHold,
     const start = Math.min(...abs.map((x) => x.start)), end = Math.max(...abs.map((x) => x.end));
     const after = applySplices(f.original, 0, abs);
     const delta = after.length - f.original.length;
-    Object.assign(r, { status: 'apply', file: rel, line: lineOf(f.original, loc.at), diff: unifiedDiff(rel, f.original, after, start, end, end + delta) });
+    const around = a.viaShare ? passage(rel, f.original, start, end, { kind: u.kind, start: loc.at, end: loc.at + u.raw.length }) : undefined;
+    Object.assign(r, { status: 'apply', file: rel, line: lineOf(f.original, loc.at), diff: unifiedDiff(rel, f.original, after, start, end, end + delta, 2, around) });
     const hold = a.viaShare && shareHold(a, r);
     if (hold) { if (yes) Object.assign(r, { status: 'skipped', reason: hold }); continue; }
     // Every diff here is shown against the file as it was. With the others written too, does it still say that?
     const all = [...taken, ...abs], next = applySplices(f.original, 0, all);
     const moved = taken.filter((t) => t.end <= start).reduce((n, t) => n + breaks(t.text) - breaks(f.original.slice(t.start, t.end)), 0);
     const from = lineOf(f.original, start) + moved, grown = breaks(after) - breaks(f.original);
-    const undone = undoesRead(f, next, from, grown) || (a.viaShare && !linesAt(next, placeOf(r.diff) + moved, shownBy(r.diff)) && taken.at(-1)?.id);
+    const undone = undoesRead(f, next, from, grown) || apart(f, from, breaks(f.original.slice(start, end)), around, moved) || (a.viaShare && !linesAt(next, placeOf(r.diff) + moved, shownBy(r.diff)) && taken.at(-1)?.id);
     if (undone) { delete r.diff; delete r.seal; skip(TOGETHER(undone)); continue; }
     delete r.seal;
     byFile.set(rel, all);
     shift(f, from, grown);
-    if (a.viaShare) remember(f, a.id, r.diff, moved);
+    if (a.viaShare) remember(f, a.id, r.diff, from, moved);
   }
   for (const [rel, splices] of byFile) { const f = textOf(rel); f.content = applySplices(f.original, 0, splices); }
   return out;

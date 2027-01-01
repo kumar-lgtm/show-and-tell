@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { join, resolve } from 'node:path';
-import { parseArgs, DEFAULT_PORT, portArg, assertSlug } from './lib.mjs';
+import { kit, quoted, parseArgs, DEFAULT_PORT, portArg, assertSlug } from './lib.mjs';
 import { readPlainFile } from '../server/plain-file.js';
 import { planSetup, setupGate, previewPolicy, controllerBinding } from '../server/setup.js';
 import { reviewIdentity, identityNote } from '../server/review-identity.js';
@@ -163,7 +163,7 @@ async function main() {
   console.log(
     provided
       ? '  Reusing the project’s Vite integration.'
-      : '  Read notes  show-and-tell feedback ' + name + ' wait --src ' + JSON.stringify(root),
+      : '  Read notes  ' + kit() + ' feedback ' + name + ' wait --src ' + quoted(root),
   );
   console.log('  Stop        Ctrl+C');
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(sig, () => stop().finally(() => process.exit(0)));

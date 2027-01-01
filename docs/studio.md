@@ -10,7 +10,7 @@ Use a trusted, clean local Git project with at least one commit. Choose a
 tracked HTML entry with its assets in the repository. Install Playwright
 1.60 with Chromium separately and make it resolvable by Show and tell, or
 set `SHOW_AND_TELL_PLAYWRIGHT` to its absolute module path. Start in the
-Show and tell checkout with Node 22.5 or newer.
+Show and tell checkout with Node 22.13 or newer.
 
 ```sh
 node bin/show-and-tell.mjs studio --src /path/to/site --name portfolio --entry index.html

@@ -4,7 +4,7 @@
  * The comment popup is the component's, and its Esc threw the text away. Here
  * Esc puts the text by for the element it was about: a click on that element
  * opens it again with the words in it, and so does the Comment key. Cancel is
- * the reviewer saying no, and lets the text go. Kept in this page only.
+ * the reviewer saying no, and lets the text go. Kept in this tab, over a reload.
  *
  * The component asks `__SAT_NOTE_DRAFT__` what a popup opens with, and
  * opens one again on `show-and-tell:note-reopen` (build.mjs).
@@ -66,7 +66,10 @@ export function closeNote() {
     const say = window.__SAT_REVIEW__?.say;
     say?.(open.editing ? 'Draft kept. Open the note again to go on.' : canReopen(open.about) ? `Draft kept. ${backKey() ? `Press ${backKey()}` : 'Choose Comment'} to go on.` : 'Draft kept. Click the same place to go on.');
   }
+  const put = open && kept.get(open.key);
   cancel.dataset.keep='';cancel.click();
+  // Closing lets go of the stored copy. These words were put by, not given up: a reload must find them.
+  if (put) saveWriting(put.about, put.editing, put.text);
   return true;
 }
 let backKey = () => '';

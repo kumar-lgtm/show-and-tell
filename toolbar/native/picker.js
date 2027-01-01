@@ -1,4 +1,5 @@
 import { externalAt, externalFrames } from './frames.js';
+import { listenOn } from '../listen.js';
 import { hull } from './outline.js';
 import { hasParts, partsAt, partPlace } from '../surface.js';
 import { holdTarget } from '../motion.js';
@@ -208,9 +209,9 @@ export function createPicker({ active, yields, onElement, onWords, onBox, onDraw
   const gone = (e) => { if (!e.relatedTarget) leave(); };
 
   function preventTouchMenu(e) { if (press?.touch && !press.moved && active()) e.preventDefault(); }
-  function listen(doc) {
+  function listenTo(doc) {
     const on = [['pointerdown', down], ['pointermove', move], ['pointerup', up], ['pointercancel', cancel], ['contextmenu', preventTouchMenu], ['click', click], ['dragstart', still], ['selectstart', still], ['mouseout', gone], ...REST.map((t) => [t, rest])];
-    for (const [t, fn] of on) doc.addEventListener(t, fn, { capture: true, passive: t.startsWith('touch') });
+    for (const [t, fn] of on) listenOn(doc, t, fn, { capture: true, passive: t.startsWith('touch') });
     return () => { for (const [t, fn] of on) doc.removeEventListener(t, fn, true); };
   }
   let releaseFrames;
@@ -229,6 +230,6 @@ export function createPicker({ active, yields, onElement, onWords, onBox, onDraw
   // pointerdown. Only cancel when the page itself leaves the foreground.
   const hidden = () => { if (document.hidden) cancel(); };
   document.addEventListener('visibilitychange', hidden);
-  const stop = [listen(document), watchFrames(listen), () => document.removeEventListener('visibilitychange', hidden)];
+  const stop = [listenTo(document), watchFrames(listenTo), () => document.removeEventListener('visibilitychange', hidden)];
   return { frames, cancel, turn, clear: leave, get drawing() { return !!press; }, destroy: () => { frames(false); cancel(); for (const s of stop) s(); } };
 }

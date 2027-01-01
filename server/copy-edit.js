@@ -19,6 +19,7 @@
 // same order, or the edit is refused.
 
 import { readFileSync, realpathSync } from 'node:fs';
+import { named } from './entities.js';
 import { join, sep } from 'node:path';
 import { sourceFiles } from './apply.js';
 import { scanFile } from './copy-map.js';
@@ -65,11 +66,7 @@ function jsDecode(t) {
   });
 }
 
-const ENTITIES = {
-  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', rsquo: '’', lsquo: '‘', ldquo: '“', rdquo: '”',
-  mdash: '—', ndash: '–', hellip: '…', copy: '©', reg: '®', trade: '™', middot: '·', times: '×', rarr: '→', larr: '←', bull: '•',
-};
-const ENTITY = /&(#x[0-9a-f]+|#\d+|[a-z]+);/gi;
+const ENTITY = /&(#x[0-9a-f]+|#\d+|[a-z]+\d*);/gi;
 function htmlDecode(t) {
   return through(t, ENTITY, (m) => {
     const e = m[1];
@@ -77,7 +74,7 @@ function htmlDecode(t) {
       const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
       try { return String.fromCodePoint(n); } catch { return m[0]; }
     }
-    return ENTITIES[e.toLowerCase()] ?? m[0];
+    return named(e) ?? m[0];
   });
 }
 

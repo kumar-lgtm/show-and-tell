@@ -35,7 +35,7 @@ const LISTEN = {
 };
 const KEYS = `var __skListen=function(target){return function(t,f,o){
   var guard=window.__SAT_KEYS__;
-  if(guard?.listen && /^(keydown|keyup|keypress)$/.test(t)) return guard.listen.call(target,t,f,o);
+  if(guard?.listen && /^(keydown|keyup|keypress|focusin|focusout|pointerdown|mousedown|click|touchstart)$/.test(t)) return guard.listen.call(target,t,f,o);
   return target.addEventListener(t,f,o);
 }},__skWindow=__skListen(window),__skDocument=__skListen(document),__skHtml=function(t,f,o){return __skListen(document.documentElement)(t,f,o)},__skBody=function(t,f,o){return __skListen(document.body)(t,f,o)};`;
 

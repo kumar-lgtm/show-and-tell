@@ -44,7 +44,7 @@ test('what may open the toolbar, and settings that make no sense', () => {
 test('the guard is small, runs as an inline script, and comes first in the loader', () => {
   const text = keyGuardScript();
   new Function(text);
-  assert.ok(text.length < 2500, `${text.length} bytes`);
+  assert.ok(text.length < 2900, `${text.length} bytes`);
   assert.ok(!/[\\`\n]|<\/script/i.test(text), 'nothing an inline script or a template would change');
   for (const game of [false, true]) {
     const gate = loaderGate({ port: 41234, game });

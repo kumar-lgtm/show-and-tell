@@ -12,7 +12,15 @@
 //   show-and-tell servers                                    which review server runs on which port (no network needed)
 //   show-and-tell copy     --src <dir> [--all] [--json] [--file <rel>]   every piece of copy in the source, by file and owner
 //   show-and-tell share    --origin <dev server origin> --name <project> [--port 55940] [--tunnel] [--key <token>]
+import { readFileSync } from 'node:fs';
+import './needs-node.mjs';
 const [cmd, ...rest] = process.argv.slice(2);
+if (cmd === '--version' || cmd === '-v' || cmd === 'version') {
+  console.log(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version);
+  process.exit(0);
+}
+// What to type to run this again: the printed next steps use it (lib.mjs kit).
+process.env.SHOW_AND_TELL_ENTRY = process.argv[1];
 const commands = { setup: './setup.mjs', studio: './studio.mjs', start: './start.mjs', open: './open.mjs', demo: './demo.mjs', serve: './serve.mjs', install: './install.mjs', feedback: './feedback.mjs', mcp: './mcp.mjs', share: './share.mjs', servers: './servers.mjs', copy: './copy.mjs', revision: './revision.mjs', direction: './direction.mjs', compare: './compare.mjs' };
 const help = !cmd || cmd === '--help' || cmd === '-h' || cmd === 'help';
 if (!commands[cmd]) {

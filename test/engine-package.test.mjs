@@ -72,7 +72,7 @@ test("the bundle keeps the page's own clock and hears keys past the guard", asyn
     setTimeout(() => {}, 5); window.now = Date.now();
     window.addEventListener('keydown', () => {}); document.addEventListener('keyup', () => {});
     document.body.addEventListener('keydown', () => {}); document.documentElement.addEventListener('keydown', () => {});
-    window.addEventListener('click', () => {});` });
+    window.addEventListener('click', () => {}); window.addEventListener('pointerup', () => {});` });
   assert.ok(!code.includes('new Function'));
   const heard = [], plain = [];
   const target = (name) => ({ name, addEventListener: (type) => plain.push(`${name} ${type}`) });
@@ -81,8 +81,8 @@ test("the bundle keeps the page's own clock and hears keys past the guard", asyn
   window.__SAT_GAME__ = { native: { date: () => 42, Date, timeout: (_, ms) => timers.push(ms) } };
   window.__SAT_KEYS__ = { listen(type) { heard.push(`${this.name} ${type}`); } };
   runInNewContext(code, { window, document });
-  assert.deepEqual(heard, ['window keydown', 'document keyup', 'body keydown', 'html keydown']);
-  assert.deepEqual(plain, ['window click']);
+  assert.deepEqual(heard, ['window keydown', 'document keyup', 'body keydown', 'html keydown', 'window click']);
+  assert.deepEqual(plain, ['window pointerup']);
   assert.equal(window.now, 42);
   assert.deepEqual(timers, [5]);
   assert.equal(typeof window.install, 'function');

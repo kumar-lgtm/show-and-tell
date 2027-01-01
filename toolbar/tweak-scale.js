@@ -168,9 +168,9 @@ export function nearest(value, scale) {
   return best;
 }
 
-/** Colours compare as the browser prints them; spaces and case do not matter. */
+/** One spelling of a colour, still a colour: `oklch(0.2 0.02 260)` needs its spaces. */
 export function normColour(c) {
-  return String(c ?? '').trim().toLowerCase().replace(/\s+/g, '').replace(/^rgba\(([^,]+),([^,]+),([^,]+),1\)$/, 'rgb($1,$2,$3)');
+  return String(c ?? '').trim().toLowerCase().replace(/\s+/g, ' ').replace(/ ?([,()/]) ?/g, '$1').replace(/^rgba\(([^,]+),([^,]+),([^,]+),1\)$/, 'rgb($1,$2,$3)');
 }
 export const transparent = (c) => { const v = normColour(c); return !v || v === 'transparent' || /^rgba\([^)]*,0\)$/.test(v); };
 
