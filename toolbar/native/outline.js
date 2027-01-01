@@ -7,7 +7,7 @@ const edges = (r) => ({ left: r.left, top: r.top, width: r.width ?? r.right - r.
 
 // Convex outline of the projected box. For a flat tilted card this follows
 // its four edges rather than the much larger axis-aligned rectangle.
-function hull(points) {
+export function hull(points) {
   const sorted = points.sort((a, b) => a.x - b.x || a.y - b.y);
   const half = (list) => {
     const out = [];

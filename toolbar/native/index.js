@@ -86,6 +86,7 @@ export function createNative({ endpoint, belongs = () => true, contextFor, copy 
     return composer.open({ ...what, move }); };
   const composer = createComposer({
     root, flow, outline, contextFor, page: pageKey, say,
+    rememberPress: () => { const original=spot; return () => { spot=original; }; },
     onTarget: (el, at) => addPicturePoint(spot, el, at),
     async onMove(about, move) {
       const { page: on, ...fields } = storable(about);
@@ -93,7 +94,7 @@ export function createNative({ endpoint, belongs = () => true, contextFor, copy 
       onAdd(fields, { el: about.targetElement, spot, moving: true });
       await move.save(fields);
       await notes.refresh().catch(() => {});
-      say('Note moved. The conversation is unchanged.');
+
     },
     onAdd(about, comment) {
       const { page: on, ...fields } = storable(about);
@@ -190,7 +191,7 @@ export function createNative({ endpoint, belongs = () => true, contextFor, copy 
     // Only what is on the page: a cleared note may be with the agent now, and nobody can see it to mean it.
     const open = here(), mine = open.filter(ownsNote), ask = window.__SAT_CONFIRM_CLEAR__;
     if (!(ask ? ask(mine.length, open.length - mine.length) : mine.length && confirm(`Clear your ${mine.length === 1 ? 'note' : mine.length + ' notes'} on this page?`))) return;
-    const gone = (await Promise.all(mine.map((n) => notes.remove(n.id).then(() => n, () => null)))).filter(Boolean);
+    const gone = (await Promise.all(mine.map((n) => notes.remove(n.id, mine.length === 1).then(() => n, () => null)))).filter(Boolean);
     if (gone.length < mine.length) say(`${mine.length - gone.length} of your notes could not be cleared. They are still on the page.`);
     onClear(gone); if (gone.length) tell('notes.cleared', gone);
   }

@@ -1110,6 +1110,18 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
     if (shouldScan()) { scan(); attach(); }
     refresh();
   }
+  function discardDraft(id) {
+    const before=get(NS+id), rec=record(id), node=nodes.get(id), here=scope;
+    if(!before||!rec||!mineRec(rec)||!reject(id))return;
+    const after=get(NS+id), html=node?.innerHTML;
+    window.__SAT_REVIEW__?.offerUndo('Draft removed',()=>{
+      if(here!==scope||get(NS+id)!==after||!mineRec(rec)||node!==nodes.get(id)||
+         node && (!node.isConnected||node.innerHTML!==html))throw Error();
+      put(NS+id,before);
+      if(node)setContent(node,sanitizeInline(rec.html));
+      refresh();
+    });
+  }
   function reject(id) {
     if (get(PENDING + id)) {
       const rec = JSON.parse(get(NS + id) || "{}");
@@ -1257,6 +1269,6 @@ export function createEditMode({ endpoint, sessionId, context, onCommitted, inte
     }
     return dropped;
   }
-  return { toggle, lend, commit, pendingEdits, clearCommitted, reject, withdrawDraft, revise, draftText, setSession, reconcile, candidates, place, reselect, handleKey,
+  return { toggle, lend, commit, pendingEdits, clearCommitted, reject, discardDraft, withdrawDraft, revise, draftText, setSession, reconcile, candidates, place, reselect, handleKey,
     get cancelPlacement() { return stopPicking; }, get active() { return active; }, rescan: () => { scan(); attach(); } };
 }

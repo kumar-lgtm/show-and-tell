@@ -109,6 +109,7 @@ export function database(name) {
 }
 
 export function sharedField(key, value) {
+  if(key==='three'&&value){const {pose,projection,...target}=value;return target;}
   if (key === 'correction') return undefined; // local live worker steering
   if (key === 'reviewContext' || key === 'view' && value?.target && value.route) return undefined;
   // Drafts predate reviewContext and keep their snapshot under context.

@@ -148,7 +148,9 @@ export function viewTools(controls) {
         // ready. Never save or jump to one of those transient stops.
         const ready=()=>d===win.__bt ? d.ready===true : d.ready!==false;
         return { kind:'Camera deck', ready, state:()=>!ready() ? undefined : ({
-          slide:d.k, x:Math.round(d.look.tx*1000), y:Math.round(d.look.ty*1000)
+          // Capture the rendered angle. The pointer's destination can be several
+          // frames ahead of the camera, especially while motion is frozen.
+          slide:d.k, x:Math.round(d.look.x*1000), y:Math.round(d.look.y*1000)
         }), async restore(s,active=()=>true) {
           if (!same(s,'slide,x,y') || ![s.slide,s.x,s.y].every(Number.isInteger) ||
               s.slide<0 || s.slide>shots.length+1 || Math.max(Math.abs(s.x),Math.abs(s.y))>1000) return;

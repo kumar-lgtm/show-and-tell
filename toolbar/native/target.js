@@ -46,7 +46,15 @@ export function describe(el) {
 
 const KIND = { a: 'Link', button: 'Button', img: 'Image', picture: 'Image', svg: 'Graphic', video: 'Video', canvas: 'Canvas', p: 'Text', span: 'Text', input: 'Field', textarea: 'Field', select: 'Field', form: 'Form', nav: 'Navigation', header: 'Header', footer: 'Footer', main: 'Main content', section: 'Section', article: 'Article', aside: 'Aside', ul: 'List', ol: 'List', li: 'List item', table: 'Table', tr: 'Row', td: 'Cell', th: 'Cell', label: 'Label', dialog: 'Dialog', body: 'Whole page', div: 'Block', iframe: 'Embedded page' };
 /** The same element for a person: “Button “Start free trial””. */
+export function pageName(el) {
+  if(!el?.matches?.('#leftPage,#rightPage,.page.left,.page.right'))return '';
+  const n=el.style?.backgroundImage?.match(/(?:^|\/)pg-(\d{1,6})\./i)?.[1];
+  if(!n||el.closest('[data-private],[data-show-and-tell-private]'))return '';
+  return 'Page '+Number(n)+' · '+(el.matches('#leftPage,.left')?'Left':'Right')+' page';
+}
 export function labelOf(el) {
+  const page=pageName(el);
+  if(page)return page;
   const tag = tagOf(el), kind = /^h[1-6]$/.test(tag) ? 'Heading' : KIND[tag] || tag;
   const words = tag === 'body' ? '' : wordsOf(el, 36, ' ', true);
   if (!words && tag === 'div' && el.ownerDocument?.defaultView?.getComputedStyle(el).backgroundImage?.startsWith('url('))

@@ -90,7 +90,10 @@ function cards(o, parts, velocity) {
       v.fromBufferAttribute(pos, i).add(delta);
       for (const [k, c] of labels) if (v.distanceTo(c) < radius * 0.01) box.add(k);
     }
-    if (box.size === 1) p.label = title([...box][0]) + ' card';
+    if (box.size === 1) {
+      p.corner = [...box][0];
+      p.label = title(p.corner) + ' card';
+    }
   }
 }
 
@@ -225,6 +228,12 @@ export function deformed(o, stage) {
   return copy;
 }
 
+// Shadow and colour passes often share every vertex. Distinguish their
+// drawing roles without depending on object order or serializing shaders.
+export function passOf(o) {
+  const m=o.material;
+  return [o.renderOrder||0,m.side,+!!m.transparent,+!!m.depthWrite,+!!m.depthTest,m.blending].join('/');
+}
 export function batchHit(object, triangle, el) {
   const o = samples.get(object);
   if (!o || !triangle) return;
@@ -251,8 +260,13 @@ export function batchPlace(scene, camera, t, box, draw) {
       !o.layers.test(camera.layers)
     )
       return;
+    if(t.pass && passOf(o)!==t.pass)return;
     for (const p of layout(o)?.parts || [])
-      if (p.id === t.id) {
+      // Only an explicit corner key can survive resizing a merged part.
+      // Its owner, pass and vertex count must still match, and it must be unique.
+      if (t.corner ? p.corner === t.corner && t.pass &&
+          t.id?.startsWith('batch-' + p.count + '-') &&
+          p.id.split('/').slice(1).join('/') === t.id.split('/').slice(1).join('/') : p.id === t.id) {
         match = { o, p };
         matches++;
       }

@@ -158,12 +158,13 @@ export function createNotes({ endpoint, page, reviewer = () => '', owns = () => 
       if (unsent.includes(entry) && entry.status && !willRetry(entry.status)) throw failed('save the note', entry.status);
       return find(id);
     }
-    const saved = await call('save the note', `annotations/${encodeURIComponent(n.id)}`, 'PATCH', { comment });
+    const saved = await call('save the note', `annotations/${encodeURIComponent(n.id)}`, 'PATCH', { comment, offerUndo:true });
+    if(saved.undoToken){globalThis.window?.__SAT_REVIEW__?.receipt?.(saved,'Comment edited');delete saved.undoToken;}
     if (notes.has(keyOf(saved))) put(saved);
     return saved;
   }
 
-  async function remove(id) {
+  async function remove(id, offerUndo = true) {
     const n = find(id);
     if (!n) return;
     const key = keyOf(n), entry = queued(n.id);
@@ -174,7 +175,11 @@ export function createNotes({ endpoint, page, reviewer = () => '', owns = () => 
       return;
     }
     removing.add(n.id);
-    try { await call('delete the note', delPath(n), 'DELETE'); }
+    try {
+      const path=delPath(n);
+      const result=await call('delete the note',offerUndo ? path+(path.includes('?')?'&':'?')+'undo=offer' : path,'DELETE');
+      globalThis.window?.__SAT_REVIEW__?.receipt?.(result,'Note deleted');
+    }
     catch (e) {
       if (e.status === 404 || e.status === 409) { refresh().catch(() => {}); return; } // already closed by the agent or in another tab
       if (page() === here) put(n);
@@ -185,7 +190,7 @@ export function createNotes({ endpoint, page, reviewer = () => '', owns = () => 
   /** Mine on this page. Resolves to the ones that are gone; the rest are back on the page. */
   async function clear() {
     const mine = [...notes.values()].filter((n) => isOpen(n) && owns(n));
-    const done = await Promise.all(mine.map((n) => remove(n.id).then(() => n, () => null)));
+    const done = await Promise.all(mine.map((n) => remove(n.id, mine.length === 1).then(() => n, () => null)));
     return done.filter(Boolean);
   }
 

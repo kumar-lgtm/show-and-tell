@@ -89,6 +89,8 @@ html[data-sk-picture] .sat-outline[data-kind=hover] { background: transparent; b
 .sat-peek b { display: block; font: 600 12px/1.4 ${FONT}; color: var(--sat-soft); }
 .sat-peek span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; white-space: pre-line; }
 
+#sat-root[data-single] .sat-shell::before {content:'Quick note · Click once';position:absolute;bottom:calc(100% + 8px);right:0;white-space:nowrap;background:var(--sat-bg);color:var(--sat-text);border-radius:8px;padding:6px 10px;font:500 12px system-ui;pointer-events:none}
+#sat-root[data-single]:has(.sat-note) .sat-shell::before{content:none}
 /* ---- the comment box ---- */
 #sat-root .sat-note { position: fixed; z-index: ${LEVEL.note}; box-sizing: border-box; width: 312px; max-width: calc(100vw - 24px); max-height: calc(100dvh - 24px); overflow: auto; padding: 10px; border-radius: 16px; background: var(--sat-bg); color: var(--sat-text); font: 400 13px/1.45 ${FONT}; text-align: left; }
 #sat-root .sat-about { display: flex; align-items: center; gap: 4px; min-height: 28px; margin: 0 0 6px; }
@@ -105,7 +107,25 @@ html[data-sk-picture] .sat-outline[data-kind=hover] { background: transparent; b
 #sat-root .sat-orbit[hidden], #sat-root .sat-note[data-orbiting] > :not(.sat-orbit) { display:none!important; }
 #sat-root .sat-note[data-orbiting] { width:auto!important; }
 #sat-root .sat-note[data-orbiting] .sat-orbit { margin:0; }
-#sat-root .sat-note[data-surface] .sat-what { white-space:normal; overflow-wrap:anywhere; line-height:1.25; }
+#sat-root .sat-note { max-width:var(--sat-visible,calc(100vw - 24px)); }
+#sat-root .sat-note .sat-about { display:grid;grid-template-columns:minmax(0,1fr) auto; width:100%; height:auto; }
+#sat-root .sat-note .sat-about > * {position:static;transform:none;float:none;letter-spacing:normal;box-sizing:border-box}
+#sat-root .sat-note .sat-pick {width:100%;max-width:none;height:auto;justify-content:flex-start;}
+#sat-root .sat-note .sat-what {display:block;position:static;white-space:nowrap;width:auto;max-width:100%;overflow:hidden;text-overflow:ellipsis;}
+#sat-root .sat-note .sat-focus {display:flex;gap:4px;align-items:center;margin-bottom:8px;flex-wrap:wrap;}
+#sat-root .sat-note .sat-focus button {position:static;width:auto;height:auto;max-width:100%;border:0;border-radius:8px;padding:6px 9px;background:var(--sat-raised);color:var(--sat-soft);font:500 12px/1.4 system-ui;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#sat-root .sat-note .sat-focus button[aria-pressed=true]{background:var(--sat-over);color:var(--sat-link)}
+@media(pointer:coarse){#sat-root .sat-note .sat-focus button{min-height:44px}}
+#sat-root .sat-note .sat-context {font:500 11px/1.45 system-ui;color:var(--sat-soft);margin:0 0 8px;overflow-wrap:anywhere;letter-spacing:normal}
+#sat-root .sat-note [hidden]{display:none!important}
+#sat-root .sat-note[data-sheet] { width:min(312px,var(--sat-visible)) !important; max-width:var(--sat-visible)!important;padding:12px 12px max(12px,env(safe-area-inset-bottom));border-radius:20px; }
+#sat-root .sat-note[data-sheet] .sat-field {font-size:16px;min-height:64px;}
+#sat-root .sat-note[data-sheet] .sat-actions {position:sticky;bottom:0;background:var(--sat-bg);flex-wrap:wrap}
+#sat-root .sat-note[data-sheet] .sat-primary {min-width:80px;}
+@media(pointer:coarse) and (max-height:480px) {
+  #sat-root .sat-note .sat-field {height:64px;min-height:54px;font-size:16px;}
+  #sat-root .sat-note .sat-actions{position:sticky;bottom:0;background:var(--sat-bg)}
+}
 @media(pointer:coarse) { #sat-root .sat-layers .sat-layer,#sat-root .sat-about .sat-pick,#sat-root .sat-orbit { min-height:44px; } }
 #sat-root .sat-layers { margin: 0 0 6px; padding: 2px; max-height: min(184px, 34dvh); overflow: auto; overscroll-behavior: contain; border-radius: 10px; background: var(--sat-raised); }
 #sat-root .sat-layer { display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: 100%; min-height: 30px; margin: 0; padding: 4px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--sat-text); font: 500 12px/1.4 ${FONT}; text-align: left; cursor: pointer; }
@@ -123,8 +143,8 @@ html[data-sk-picture] .sat-outline[data-kind=hover] { background: transparent; b
 #sat-root .sat-said { margin: 0; padding: 2px 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--sat-text); }
 #sat-root .sat-why { margin: 6px 0 0; color: var(--sat-soft); font-size: 12px; }
 #sat-root .sat-why[role=alert] { color: var(--sat-danger); }
-#sat-root .sat-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin: 8px 0 0; }
-#sat-root .sat-actions button { min-height: 32px; margin: 0; padding: 6px 12px; border: 0; border-radius: 10px; background: transparent; color: var(--sat-soft); font: 500 13px/1.3 ${FONT}; cursor: pointer; }
+#sat-root .sat-actions { display: flex; flex-wrap:wrap; align-items: center; justify-content: flex-end; gap: 6px; margin: 8px 0 0; }
+#sat-root .sat-actions button { width:auto;box-sizing:border-box;position:static;flex:none;white-space:nowrap;min-height: 32px; margin: 0; padding: 6px 12px; border: 0; border-radius: 10px; background: transparent; color: var(--sat-soft); font: 500 13px/1.3 ${FONT}; cursor: pointer; }
 #sat-root .sat-actions button:hover { background: var(--sat-over); color: var(--sat-text); }
 #sat-root .sat-actions .sat-primary, #sat-root .sat-actions .sat-primary:hover { background: ${ACCENT}; color: ${ON_ACCENT}; font-weight: 600; }
 #sat-root .sat-actions .sat-primary[aria-disabled=true] { opacity: .5; cursor: default; }

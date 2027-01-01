@@ -224,7 +224,7 @@ export async function seekMoment(time, { wait = READY_MS, seekMs = SEEK_MS, play
   if (!ready()) return { ok: false, requested, why: media ? `no longer has the ${media.kind} this note is on` : 'has no timeline to move' };
   if (media) tl.pause(); else pause();
   let unsettled = false;
-  if (recorded?.presented != null || Math.abs(tl.time() - requested) > (media ? 0.001 : 0.005)) {
+  if (recorded?.presented != null || Math.abs(tl.time() - requested) > (media ? 0.001 : Math.min(0.005, 0.45 / (tl.fps?.() || 1)))) {
     let seeking;
     try { seeking = tl.seek(requested); } catch { return { ok: false, requested, why: 'could not seek' }; }
     const how = await soon(seeking, seekMs);

@@ -65,6 +65,8 @@ test('camera deck waits for warm-up and a cancelled Jump cannot move it',async()
   assert.equal(d.k,0);
   await view.restore(target);
   assert.deepEqual(view.state(),target);
+  d.look.tx=0.65;
+  assert.deepEqual(view.state(),target,'return to the visible camera, not its next destination');
 });
 test('setup applies a remembered controller to its preview only and still accepts --entry and --story',()=>{
   const dir=tree({'index.html':'<canvas></canvas>','show.html':'<p>Intro</p>',

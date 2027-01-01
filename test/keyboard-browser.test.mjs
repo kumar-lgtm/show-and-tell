@@ -54,8 +54,9 @@ before(async () => {
   await once(server, 'listening');
   const port = server.address().port; origin = `http://127.0.0.1:${port}`;
   const make = (base, config) => createReviewApp({ name: seed.uniqueName('keyboard'), base: origin + base, origins: [origin], config });
-  app = make('', {}); apps = { '/__review': make('/__review', {}), '/__off': make('/__off', { keys: { launcher: false } }) };
+  app = make('', {}); apps = { '/__quick': make('/__quick', {}), '/__review': make('/__review', {}), '/__off': make('/__off', { keys: { launcher: false } }) };
   pages = {
+    '/quick': page(LOADER('/__quick'), BODY+'<script>'+HOST+'</script>'),
     '/': page(LOADER('/__review'), `${BODY}<script>${HOST}</script>`),
     // The page's scripts first, the toolbar after: nothing can go back in time.
     '/late': page('', `${BODY}<script>${HOST}
@@ -109,6 +110,32 @@ test('the closed toolbar leaves non-tool keys with the project', { skip, timeout
   await p.locator(SHELL).focus();
   assert.equal((await press(p, 'ArrowRight')).slide, 2);
   assert.deepEqual(await press(p, 'Enter'), SILENT); await until(p, true);
+  await done(p);
+});
+
+test('hold Comment to write one note and give the page its controls back',{skip,timeout:15000},async()=>{
+  const p=await visit('/quick');
+  await p.keyboard.down('c');
+  await p.locator('#sat-root[data-single]').waitFor({state:'attached'});
+  await p.locator('#lede').click();
+  await p.keyboard.up('c');
+  await p.locator(FIELD).fill('One quick note');
+  await p.keyboard.press('Enter');
+  await until(p,false);
+  assert.equal((await press(p,'ArrowRight')).slide,2);
+  await p.keyboard.down('c');
+  await p.locator('#sat-root[data-single]').waitFor({state:'attached'});
+  await p.locator('h1').click();await p.keyboard.up('c');
+  await p.locator(FIELD).fill('One quick note');
+  await p.getByRole('button',{name:'Cancel',exact:true}).last().click();
+  await until(p,false);
+  await p.getByRole('button',{name:'Undo',exact:true}).last().click();
+  assert.equal(await p.locator(FIELD).inputValue(),'One quick note');
+  await p.keyboard.press('Enter');
+  await p.locator(FIELD).waitFor({state:'detached'});
+  if(await isOpen(p))await p.keyboard.press('Backquote');
+  await until(p,false);
+  assert.equal((await press(p,'ArrowRight')).slide,2);
   await done(p);
 });
 

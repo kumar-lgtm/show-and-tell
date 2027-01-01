@@ -37,7 +37,7 @@ export function toMarkdown(notes, { url = '', nameOf = () => '', detail = 'stand
     }
     if (n.three && !brief) {
       const t = n.three;
-      out.push('   - Three.js: ' + code([t.scene, t.names?.join(' › '), t.kind, t.id, t.material, t.color, t.source].filter(Boolean).join(' · ')));
+      out.push('   - Three.js: ' + code([t.scene, t.names?.join(' › '), t.kind, t.id, t.focus && 'Review '+t.focus, t.material, t.slot!=null?'Slot '+t.slot:null, t.texture, t.color, t.source].filter(Boolean).join(' · ')));
       if (detail === 'developer' && t.local) out.push('   - Local point: ' + code(t.local.join(', ')));
     }
     if (n.elementPath && !brief) out.push(`   - Selector: ${code(n.elementPath)}${n.nth ? ` (${n.nth.index} of ${n.nth.of}${n.nth.near ? `, in “${line(n.nth.near)}”` : ''})` : ''}`);

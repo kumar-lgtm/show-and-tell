@@ -80,6 +80,7 @@ export function paintKeys(body, { say, repaint }) {
   const row = (name, ...sets) => list.append(make('dt', { textContent: name }), make('dd', {}, ...sets.flatMap((keys, i) => [...(i ? [' or '] : []), ...keys.map((k) => make('kbd', { textContent: k }))])));
   const open = [...(now.launcher ? [[launcherName()]] : []), ...(now.alias ? [chord] : [])];
   if (open.length) row('Open or close Review', ...open);
+  if(keyFor('comment')) row('Quick note from closed toolbar', ['Hold '+keyFor('comment')]);
   for (const [action, name] of TOOLS) if (keyFor(action)) row(name, [keyFor(action)]);
   if (!window.__SAT_GAME__) row('Use the page while held', ['Space']);
   row('Save a note', ['Enter']);

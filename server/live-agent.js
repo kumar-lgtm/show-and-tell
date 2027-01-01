@@ -203,7 +203,7 @@ export function createLiveAgent({ name, src, origin, agent = 'codex', run = prov
         const prior = note.reopenedFrom && note.proof;
         const proof = { ...kind.judge(plan,note,before,after,prior), id:randomUUID(), attempt:(note.proof?.attempt||0)+1,
           revision:j.revision,message,verification,at:Date.now() };
-        if (mode==='revise' || note.variation || rules.brief || stale) proof.requiresApproval=true;
+        if (note.three || mode==='revise' || note.variation || rules.brief || stale) proof.requiresApproval=true;
         if (j.pick) {
           const matches=matchesVariation(j.pick,after,'to');
           proof.intent.checks.push({label:'Preview values',status:matches?'passed':after.problem?'manual':'failed',
@@ -217,7 +217,7 @@ export function createLiveAgent({ name, src, origin, agent = 'codex', run = prov
         if (proof.status==='passed' && proof.requiresApproval) {
           proof.status='unavailable';
           proof.summary=stale ? 'Checks passed, but project direction or protection changed during this edit. Compare the result before approving.'
-            : 'Checks passed. Waiting for your approval.';
+            : note.three ? 'Page checks passed. Jump to the note and compare the 3D object before approving.' : 'Checks passed. Waiting for your approval.';
         }
         const passed = proof.status==='passed';
         j.note = { ...note, ...await saveEvidence(name,note,before,after,shots=>project.act(

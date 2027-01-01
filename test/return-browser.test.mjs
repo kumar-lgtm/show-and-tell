@@ -110,6 +110,11 @@ test('Inbox returns to a saved view and recovers safely when the target has chan
     assert.equal(updated.id,a.id);
     assert.equal(updated.comment,'Keep this comment');
     assert.match(updated.element,/Different item/);
+    const undone=p.waitForResponse(r=>r.request().method()==='PATCH'&&r.url().includes('?undo=apply'));
+    await p.getByRole('button',{name:'Undo',exact:true}).click();
+    const original=await (await undone).json();
+    assert.equal(original.id,a.id);
+    assert.equal(original.element,a.element);
     await p.locator(inbox).click();
     await row.waitFor();
     assert.equal(await row.count(),1);

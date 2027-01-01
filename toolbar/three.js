@@ -1,7 +1,7 @@
 // A 3D target is a rung inside the actual canvas. The object graph never
 // leaves the page. A stored note carries only a small, plain-data anchor.
 import { threeTools } from '../server/three-pick.js';
-import { batchHit, batchPlace, deformed, isDeformed } from './three-parts.js';
+import { passOf, batchHit, batchPlace, deformed, isDeformed } from './three-parts.js';
 import { cleanThree } from '../server/spot.js';
 import { canvasDisplay } from './picture.js';
 import { onPage, pageRect } from './selector.js';
@@ -82,6 +82,13 @@ function visible(o, scene, camera) {
   return false;
 }
 
+function details(m,index){
+  if(!m)return {};
+  const map=m.map||m.uniforms?.map?.value;
+  // Texture labels are explicit names, never read back paths or pixels.
+  const texture=map?.isTexture?(text(map.name).match(/^[\w .-]{1,60}$/)?.[0]||'Colour map'):undefined;
+  return {texture,slot:index};
+}
 function threeLabel(o, t) {
   const fallback = (t.shape?.replace(/(Buffer)?Geometry$/, '') || t.kind) + ' ' + (t.way.at(-1) + 1);
   const leaf = name(o) || id(o) || fallback;
@@ -106,7 +113,7 @@ export function threeAt(el, point, hover = false) {
       const { o, p, owner, offset } = batch;
       const route = path(o, scene);
       const t = cleanThree({ way: route.way, names: [...route.names, ...(!name(o) && owner ? [owner] : []), p.label].slice(-6),
-        id: p.id, scene: name(scene), kind: 'part', shape: shape(o), local, position: world.toArray(), view: viewCenter,
+        id:p.id, corner:p.corner, pass:passOf(o), ...details(o.material), scene: name(scene), kind: 'part', shape: shape(o), local, position: world.toArray(), view: viewCenter,
         triangle: offset, weights, material: o.material.name || o.material.type, source: o.userData?.source });
       if (t) rungs.push({ canvas: el, three: t, label: '3D · ' + p.label });
       if (hover) return rungs;
@@ -118,7 +125,7 @@ export function threeAt(el, point, hover = false) {
       const paint = leaf && [o.material].flat()[hit.material];
       const t = cleanThree({ ...path(o, scene), id: id(o), scene: name(scene), kind: kind(o), shape: shape(o),
         ...(leaf ? { local, instance, triangle, weights } : { local: world.clone().applyMatrix4(o.matrixWorld.clone().invert()).toArray() }),
-        position: world.toArray(), view: viewCenter, material: paint && (paint.name || paint.type),
+        position: world.toArray(), view: viewCenter, ...details(paint,hit.material), material: paint && (paint.name || paint.type),
         color: paint?.color?.isColor ? '#' + paint.color.getHexString() : undefined,
         source: o.userData?.source });
       if (!t) continue;

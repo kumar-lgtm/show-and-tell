@@ -1,5 +1,6 @@
 // Local by default. No recorder, event stream or image readback until Start.
 // This is evidence for a person, never a list of actions to execute.
+import { pageKey } from './page-key.js';
 import { createHost, Z } from './ui.js';
 import { h } from './native/dom.js';
 import { CHROME } from './native/hooks.js';
@@ -140,8 +141,44 @@ export function createRecorder({endpoint,usePage,comment,say}) {
     box.hidden=false;
     box.querySelector('button')?.focus({preventScroll:true});
   }
-  function close(){
-    cancel();pending=null;
+  // Only the interval explicitly chosen with Attach is recoverable. No
+  // raw rolling history or audio leaves memory. Require a fresh confirmation.
+  const draftKey=()=> 'sat-trim:'+JSON.stringify([window.__SAT_PROJECT__,pageKey()]);
+  function saveTrim(meta,image){
+    try{
+      const key=draftKey();
+      sessionStorage.setItem(key,JSON.stringify({meta,data:image.toDataURL('image/jpeg',.86),expires:Date.now()+15*60*1000}));
+      return key;
+    }catch{say('Keep this tab open. The trim could not be backed up.');}
+  }
+  function forgetTrim(key){try{if(key)sessionStorage.removeItem(key);}catch{}}
+  function savedTrim(){
+    try{
+      const key=draftKey(), saved=JSON.parse(sessionStorage.getItem(key));
+      const meta=cleanInteraction(saved?.meta);
+      if(meta&&saved.expires>Date.now()&&saved.data?.length<=1800000&&/^data:image\/jpeg;base64,/.test(saved.data))return {...saved,key,meta};
+      forgetTrim(key);
+    }catch{}
+  }
+  async function recover(saved){
+    const token=owner, img=new Image();img.src=saved.data;
+    try{
+      await img.decode();
+      if(owner!==token)return;
+      if(img.width!==COLS*WIDTH||img.height!==Math.ceil(saved.meta.frames.length/COLS)*HEIGHT)throw Error();
+      const frames=saved.meta.frames.map((info,i)=>{
+        const picture=tile();
+        picture.getContext('2d').drawImage(img,i%COLS*WIDTH,Math.floor(i/COLS)*HEIGHT,WIDTH,HEIGHT,0,0,WIDTH,HEIGHT);
+        return {info,picture};
+      });
+      draft=saved.key;
+      review(frames,saved.meta.type);
+    }catch{forgetTrim(saved.key);close();say('Could not recover the saved interval.');}
+  }
+  let draft;
+  function close(e){
+    if(e?.type!=='pagehide')forgetTrim(draft);
+    draft=null;cancel();pending=null;
     if(!box)return;
     box.hidden=true;box.replaceChildren();box.className='take';
     if(returnFocus?.isConnected)returnFocus.focus({preventScroll:true});
@@ -171,6 +208,7 @@ export function createRecorder({endpoint,usePage,comment,say}) {
       const meta=cleanInteraction({type,frames:frames.map(f=>f.info)});
       if(!meta){close();say('Could not keep that interval. Try again.');return;}
       cancel=()=>{};
+      draft=saveTrim(meta,image);
       pending={meta,image,close,say};
       box.className='take compact next';
       show(h('div',{},h('strong',{},'Click a target to add your note'),button('Discard',close)));
@@ -188,7 +226,7 @@ export function createRecorder({endpoint,usePage,comment,say}) {
       h('div',{},button('Discard',close),save));
     paint();
   }
-  async function start(type){
+  async function start(type,rolling=false){
     const tab=type==='tab',canvasMode=type==='canvas';
     const token=owner={};
     for(const b of box.querySelectorAll('button')) if(b.textContent!=='Cancel') b.disabled=true;
@@ -222,7 +260,8 @@ export function createRecorder({endpoint,usePage,comment,say}) {
     const status=h('output',{class:'live'},'0.0 s');
     function sample(){
       const ms=Math.round(performance.now()-began);
-      if(ms>duration || frames.length>=70)return stop();
+      if(!rolling && (ms>duration || frames.length>=70))return stop();
+      if(rolling)while(frames.length && (ms-frames[0].info.ms>5000||frames.length>=35))frames.shift();
       if(frames.length && ms<=frames.at(-1).info.ms)return;
       const info={ms,action};
       const media=document.querySelector('video:not([data-sat-root] video),audio');
@@ -230,18 +269,26 @@ export function createRecorder({endpoint,usePage,comment,say}) {
       if(Number.isInteger(+stopIndex))info.stop=+stopIndex;
       if(media && safe(media) && Number.isFinite(media.currentTime))info.time=Math.round(media.currentTime*1000);
       try{frames.push({picture:drawPreview(video,pointer,painted,canvasMode),info});}catch{close();say('Could not capture this view. Nothing was attached.');return;}
-      action=undefined;status.textContent=(ms/1000).toFixed(1)+' / 10 s';
+      action=undefined;status.textContent=rolling?(Math.min(ms,5000)/1000).toFixed(1)+' s':(ms/1000).toFixed(1)+' / 10 s';
     }
     function finish(){
       if(drawing && drawing.afterDraw===sampleCanvas)delete drawing.afterDraw;
       sampleCanvas=null;
       clearInterval(timer);clearTimeout(limit);listeners.abort();endStream();active=false;comment();cancel=()=>{};
     }
-    function stop(){if(active){finish();review(frames,type);}}
+    function stop(){
+      if(!active)return;
+      finish();
+      if(rolling && frames.length){
+        const origin=frames[0].info.ms;
+        for(const f of frames)f.info.ms-=origin;
+      }
+      review(frames,type);
+    }
     cancel=finish;
     active=true;usePage();
     box.className='take compact';
-    show(h('div',{},h('strong',{},'Recording'),status,button('Stop',stop,'go'),button('Cancel',close)));
+    show(h('div',{},h('strong',{},rolling?'Rolling':'Recording'),status,button(rolling?'Keep last 5 s':'Stop',stop,'go'),button('Cancel',close)));
     box.querySelector('button')?.blur();
     const listen=(name,fn)=>window.addEventListener(name,fn,{capture:true,passive:true,signal:listeners.signal});
     for(const [name,label] of [['pointermove','move'],['pointerdown','press'],['pointerup','release']]){
@@ -255,7 +302,7 @@ export function createRecorder({endpoint,usePage,comment,say}) {
     listen('scroll',()=>{action='scroll';});
     listen('keydown',e=>{if(!e.target?.closest?.(privateArea)&&/^Arrow|^Page(Up|Down)$/.test(e.key))action='navigate';});
     stream?.getVideoTracks()[0].addEventListener('ended',stop,{signal:listeners.signal});
-    timer=setInterval(sample,period);limit=setTimeout(stop,duration);sample();
+    timer=setInterval(sample,period);limit=rolling?setTimeout(()=>{close();say('Rolling capture stopped after one minute.');},60000):setTimeout(stop,duration);sample();
   }
   function open(source){
     if(!box){
@@ -264,7 +311,7 @@ export function createRecorder({endpoint,usePage,comment,say}) {
       host.root.append(box);
       addEventListener('pagehide',close);
       document.addEventListener('visibilitychange',()=>{if(active && document.hidden)close();});
-      document.addEventListener('show-and-tell:route',()=>{if(!active)close();});
+      document.addEventListener('show-and-tell:route',()=>{if(active)close();else close({type:'pagehide'});});
       addEventListener('keydown',e=>{
         if(e.key!=='Escape'||box.hidden||document.querySelector('[data-annotation-popup]'))return;
         e.preventDefault();e.stopImmediatePropagation();close();
@@ -272,11 +319,19 @@ export function createRecorder({endpoint,usePage,comment,say}) {
     }
     if(!box.hidden){close();return;}
     returnFocus=source;owner={};
+    const saved=savedTrim();
+    if(saved){
+      show(h('strong',{},'Resume your trimmed recording?'),h('p',{},interactionLabel(saved.meta)+' · Check the frames before attaching.'),
+        h('div',{},button('Discard',()=>{forgetTrim(saved.key);close();open(source);}),button('Review saved frames',()=>recover(saved),'go')));
+      return;
+    }
     show(h('div',{},h('strong',{},'Record interaction'),button('Cancel',close)),
       h('p',{},'Up to 10 seconds of layout and pointer movement. No sound or keystrokes. Trim before saving with a local comment.'),
       h('div',{},button('Start preview',()=>start('preview'),'go')),
       document.querySelector('canvas') && h('p',{},'For 3D or games, include canvas pixels. Overlays may hide content that this captures.'),
       document.querySelector('canvas') && button('Record canvas',()=>start('canvas')),
+      h('p',{},'Keep the last 5 seconds in memory while you use the page. Stops after one minute or when you leave.'),
+      h('div',{},button('Roll layout',()=>start('preview',true)),document.querySelector('canvas') && button('Roll canvas',()=>start('canvas',true))),
       navigator.mediaDevices?.getDisplayMedia && h('p',{},'For full detail, choose this tab only. Everything visible on the tab you select may be recorded, including private information.'),
       navigator.mediaDevices?.getDisplayMedia && button('Capture tab',()=>start('tab')));
   }

@@ -333,7 +333,37 @@ ${keysCSS}
     const below = r && r.top < innerHeight - r.bottom;
     toast.style.top = below ? Math.ceil(r.bottom + 10) + 'px' : 'auto';
     toast.style.bottom = below ? 'auto' : Math.max(12, innerHeight - (r ? r.top : innerHeight - 70) + 10) + 'px';
+    // Leave the Inbox actions reachable on narrow screens.
+    const openPanel=ui.root.querySelector('.panel:not([hidden])');
+    if (openPanel?.offsetWidth) {
+      const p=openPanel.getBoundingClientRect(), t=toast.getBoundingClientRect();
+      if(t.left<p.right&&t.right>p.left&&t.bottom>p.top&&t.top<p.bottom){
+        if(p.left>t.width+22)toast.style.left=(p.left-t.width-10)+'px';
+        else if(p.right+t.width+22<innerWidth)toast.style.left=(p.right+10)+'px';
+        else { toast.style.top=Math.max(8,p.top-t.height-10)+'px';toast.style.bottom='auto'; }
+      }
+    }
     clearTimeout(toastTimer); toastTimer = setTimeout(() => { toast.hidden = true; }, ms);
+  }
+  function offerUndo(label, restore) {
+    const path=pageKey(), at=sessionId;
+    const undo=button('Undo',async()=>{
+      undo.disabled=true;
+      if(path!==pageKey()||at!==sessionId){showToast('Return to the original view first.');return;}
+      try{
+        await restore();
+        document.dispatchEvent(new CustomEvent('show-and-tell:annotations-refresh'));
+        showToast('Restored.',1800);
+      }catch{showToast('Unable to undo. Check the latest version in your Inbox.',4000,true);}
+    });
+    const node=document.createElement('div');
+    node.style.cssText='display:flex;align-items:center;gap:14px;justify-content:space-between';
+    node.append(label,undo);showToast(node,12000);
+  }
+  function receipt(result,label){
+    if(!result?.undoToken)return;
+    const {id,undoToken}=result;
+    offerUndo(label,()=>request('annotations/'+encodeURIComponent(id)+'?undo=apply','PATCH',{undoToken,reviewer:reviewerName()}));
   }
   // ⚠️ Clear all used to delete every note on this page, everyone's, in one
   // click or a bare X key. It now clears only the notes this reviewer owns
@@ -1567,7 +1597,7 @@ ${keysCSS}
         open('inbox');
         if (placed === false) showToast('Choose an editable line without another draft.');
       });
-      row.append(meta_('Text edit · needs a location', iconButton('reject','Delete',()=>{editMode.reject(d.id);render();})));
+      row.append(meta_('Text edit · needs a location', iconButton('reject','Delete',()=>{editMode.discardDraft(d.id);render();})));
       diff(row,d.from,d.to);
       const help = document.createElement('p'); help.className = 'hint'; help.textContent = reason;
       row.append(help, choose);
@@ -1578,7 +1608,7 @@ ${keysCSS}
     row.append(meta_('Text edit · draft',
       iconButton('commit','Save',()=>act(async()=>{const result=await editMode.commit(d.id);if(!result.count)throw new Error('Could not save. Your draft is kept; retry when connected.');})),
       iconButton('revise','Edit',()=>editDraft(row,d)),
-      iconButton('reject','Delete',()=>{editMode.reject(d.id);render();}),
+      iconButton('reject','Delete',()=>{editMode.discardDraft(d.id);render();}),
       locateButton(()=>locate({node:d.node}))));
     diff(row,d.from,d.to);enableDoubleClick(row,()=>editDraft(row,d));expandable(row,d.id);return row;
   }
@@ -1640,9 +1670,10 @@ ${keysCSS}
         const move = button('Reattach', () => {
           const id = sessionId;
           if (window.__SAT_NATIVE__?.reattach(a, async fields => {
-            await request('annotations/' + encodeURIComponent(a.id),'PATCH',{
-              reattach:fields, sessionId:id, expectedUpdatedAt:a.updatedAt, reviewer:reviewerName()
+            const moved=await request('annotations/' + encodeURIComponent(a.id),'PATCH',{
+              offerUndo:true,reattach:fields, sessionId:id, expectedUpdatedAt:a.updatedAt, reviewer:reviewerName()
             });
+            receipt(moved,'Note moved');
             lost=null;
             document.dispatchEvent(new CustomEvent('show-and-tell:annotations-refresh'));
           })) open(null);
@@ -1981,7 +2012,8 @@ ${keysCSS}
   }
   function editAnnotation(row,a) {startRowEdit(row,a.id);editor(row,a.edit?.to??a.note??a.comment,async value=>{
     const body=a.edit?{edit:{to:value},comment:`Change to: "${value}"`}:a.kind==='placement'||a.kind==='rearrange'?{note:value}:{comment:value};
-    await request(`annotations/${a.id}`,'PATCH',body);
+    const saved=await request('annotations/'+a.id,'PATCH',a.kind==='feedback'?{...body,offerUndo:true}:body);
+    receipt(saved,'Comment edited');
     if(a.edit)editMode?.revise(a.edit.id,value,true);focused=null;
   });}
   // Delete (not sent yet) clears the note as Clear all would, so it leaves the
@@ -1993,7 +2025,11 @@ ${keysCSS}
     hint.textContent=sent?'Withdraw this note? The agent will leave it. It stays under Done.':'Delete this note? It was not sent, so the agent never sees it.';
     actions.append(hint,button('Keep note',()=>{focused=null;render();}),button(sent?'Withdraw note':'Delete note',()=>act(async()=>{
       if(sent)await request(`annotations/${a.id}/withdraw`,'POST',{});
-      else{const name=reviewerName();await request(`annotations/${a.id}${name?`?reviewer=${encodeURIComponent(name)}`:''}`,'DELETE');}
+      else{
+        const name=reviewerName();
+        const result=await request('annotations/'+a.id+'?undo=offer'+(name?'&reviewer='+encodeURIComponent(name):''),'DELETE');
+        receipt(result,'Note deleted');
+      }
       editMode?.clearCommitted(a.id,'dismissed');focused=null;}),'ghost'));
   }
   // Done, not Resolved; a note the reviewer took back says so.
@@ -2050,7 +2086,7 @@ ${keysCSS}
     if(mode){open(null);e.stopPropagation();}
   },true);
   document.addEventListener('show-and-tell:route',()=>{if(mode&&!focused&&!saving)render();});
-  return {say:text=>showToast(document.createTextNode(text),3600),open,refresh,locate,setSession,toggleActivity,showQuestion,added:noteAdded,ingest:payload=>{
+  return {receipt,offerUndo,say:text=>showToast(document.createTextNode(text),3600),open,refresh,locate,setSession,toggleActivity,showQuestion,added:noteAdded,ingest:payload=>{
     // A reviewer note the list doesn't have yet counts at once; the fetch below confirms it.
     // Not while one of ours is still unconfirmed: the stream frame carries the
     // server id but no clientId, so it can't be matched to the optimistic copy

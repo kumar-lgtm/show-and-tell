@@ -71,6 +71,15 @@ export function cleanThree(value) {
     const v = short(value[key], limit);
     if (v) out[key] = v;
   }
+  if(out.kind==='part' && typeof value.corner==='string' && /^[\w-]{1,50}$/.test(value.corner))out.corner=value.corner;
+  if(typeof value.pass==='string'&&/^-?[\d.]+(?:\/[\d.]+){5}$/.test(value.pass)&&value.pass.length<=48)out.pass=value.pass;
+  if(Number.isInteger(value.slot)&&value.slot>=0&&value.slot<10000)out.slot=value.slot;
+  if(typeof value.texture==='string'&&/^[\w .-]{1,60}$/.test(value.texture))out.texture=value.texture;
+  if(['material','texture'].includes(value.focus)&&out[value.focus])out.focus=value.focus;
+  if(Array.isArray(value.pose)&&value.pose.length===32&&value.pose.every(n=>Number.isSafeInteger(n)&&Math.abs(n)<=1e10))
+    out.pose=value.pose;
+  if(Array.isArray(value.projection)&&value.projection.length===6&&value.projection.every(n=>Number.isInteger(n)&&Math.abs(n)<=100000))
+    out.projection=value.projection;
   if (vector(value.triangle) && value.triangle.every((v) => Number.isInteger(v) && v >= 0) &&
       vector(value.weights) && value.weights.every((v) => v >= 0 && v <= 1) && Math.abs(value.weights.reduce((a, b) => a + b) - 1) < 1e-5) {
     out.triangle = value.triangle;
@@ -107,8 +116,9 @@ export function spotRows(a) {
     ['target', [surface.kind, surface.label, surface.id, surface.color].filter(Boolean).join(' · ')],
     ['local point', surface.local.map((n) => +(100*n).toFixed(2) + '%').join(', ')],
     ...(surface.source ? [['source', surface.source]] : [])] : []), ...(three ? [
-    ['3D object', [three.scene, things({ object: three }), three.id && 'id ' + three.id, three.material].filter(Boolean).join(' · ')],
+    ['3D object', [three.scene, things({ object: three }), three.id && 'id ' + three.id, three.material,three.slot!=null?'Slot '+three.slot:null,three.texture,three.focus&&'Review '+three.focus].filter(Boolean).join(' · ')],
     ['local point', three.local.join(', ')],
+    ...(three.projection ? [['projected box',three.projection.slice(2).join(', ')+' px (left, top, width, height on '+three.projection.slice(0,2).join(' × ')+')']] : []),
     ...(three.source ? [['source', three.source]] : [])] : []), ...(game ? [
     ['game', `stopped ${(game.played ?? 0).toFixed(1)} s into this run`],
     ...(game.object ? [['object', things(game)]] : []), ...(game.object?.source ? [['source', game.object.source]] : []),

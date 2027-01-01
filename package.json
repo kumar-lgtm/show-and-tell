@@ -1,6 +1,6 @@
 {
   "name": "@kumar-lgtm/show-and-tell",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "type": "module",
   "description": "Show and tell: a review toolbar for your local dev server. Reviewers comment, talk, edit text and tweak styles in the page; a coding agent reads, answers and resolves the notes from the terminal.",
@@ -58,6 +58,7 @@
     "bench:review": "node scripts/bench-review.mjs",
     "prototype": "node scripts/prototype.mjs",
     "listen:prototype": "node scripts/review-listener.mjs",
+    "ci:local": "node scripts/ci-local.mjs",
     "test:browser": "SHOW_AND_TELL_BROWSER_TESTS=1 node --test --no-warnings --test-concurrency=3 'test/*browser.test.mjs'"
   },
   "devDependencies": {

@@ -168,7 +168,8 @@ export function cleanPlayhead(p) {
   const duration = seconds(p.duration);
   if (duration) out.duration = duration;
   const fps = Number(p.fps);
-  if (Number.isFinite(fps) && fps > 0 && fps <= 1000) { out.fps = Math.round(fps * 1000) / 1000; out.frame = Math.floor(time * fps + 1e-6); }
+  if (Number.isFinite(fps) && fps > 0 && fps <= 1000) { out.fps = Math.round(fps * 1000) / 1000; // A stored time can be half a millisecond below the actual frame boundary.
+    out.frame = Math.floor((time + 0.0005) * out.fps + 1e-8); }
   if (p.playing === true) out.playing = true;
   const w = Math.round(Number(p.stage?.width)), h = Math.round(Number(p.stage?.height));
   if (w >= 16 && h >= 16 && w <= 16384 && h <= 16384) out.stage = { width: w, height: h };

@@ -605,6 +605,17 @@ export async function handleReviewApi(ctx) {
   }
 }
 
+// Temporary, process-local receipts for reversible local reviewer actions.
+// No history in the database or the shared response. Never replay client data.
+const latestActions = new Map();
+function rememberAction(before, after) {
+  if (before.status!=='pending' || before.kind!=='feedback' || before.author==='agent') return {};
+  const key=globalThis.crypto.randomUUID();
+  if(latestActions.size>=32)latestActions.delete(latestActions.keys().next().value);
+  latestActions.set(key,{before,after});
+  setTimeout(()=>latestActions.delete(key),30000).unref?.();
+  return {undoToken:key};
+}
 async function route({ request, remote = false, env, site, token, rest, json, apiError, now, onEvent }) {
   if (!site.reviewEnabled) return apiError("review is not enabled for this project", 404);
 
@@ -1049,6 +1060,27 @@ async function route({ request, remote = false, env, site, token, rest, json, ap
     const row = await findAnnotation(env, site.id, parts[1]);
     if (!row) return apiError("annotation not found", 404);
 
+    let reversible=!remote && new URL(request.url).searchParams.get('undo')==='offer';
+    if(method==='PATCH' && new URL(request.url).searchParams.get('undo')==='apply'){
+      if(remote)return apiError('local review only',403);
+      const {undoToken,reviewer}=objectBody(await request.json().catch(()=>({})));
+      const item=latestActions.get(undoToken), owner=annotationView(row).reviewer;
+      if(!item || row.id!==item.after.id || row.site_id!==item.after.site_id ||
+          row.session_id!==item.after.session_id || owner && owner.toLowerCase()!==cleanReviewer(reviewer)?.toLowerCase())
+        return apiError('undo is unavailable',409);
+      latestActions.delete(undoToken);
+      const {before,after}=item;
+      const changed=await env.DB.prepare(
+        'UPDATE ag_annotations SET status=?, resolution=?, element=?, element_path=?, comment=?, payload=?, updated_at=? WHERE id=? AND site_id=? AND session_id=? AND updated_at=? AND status=? AND payload=? AND replies=? AND comment IS ? AND resolution IS ?'
+      ).bind(before.status,before.resolution,before.element,before.element_path,before.comment,before.payload,
+        Math.max(ts,after.updated_at+.001),row.id,row.site_id,row.session_id,after.updated_at,after.status,after.payload,after.replies,after.comment,after.resolution).run();
+      if(!changed.changes)return apiError('note changed',409);
+      await touchSession(env,row.session_id,ts);
+      const annotation=annotationView(await findAnnotation(env,site.id,row.id));
+      onEvent?.('annotation',{action:'updated',sessionId:row.session_id,annotation});
+      return json(annotation);
+    }
+
     // ---- DELETE: the toolbar's "Clear all" and its per-note delete --------
     //
     // ⚠️ A TOMBSTONE, like /withdraw, never a row removal. Clear all sends a
@@ -1072,21 +1104,22 @@ async function route({ request, remote = false, env, site, token, rest, json, ap
       if (asking && owner && asking.toLowerCase() !== owner.toLowerCase()) {
         return apiError(`this note is ${owner}'s; only they can clear it`, 403);
       }
-      await env.DB.prepare(
-        "UPDATE ag_annotations SET status = 'dismissed', resolution = ?, updated_at = ? WHERE id = ?",
-      ).bind(`Cleared by ${asking || owner || "the reviewer"}.`, ts, row.id).run();
+      const fresh = await env.DB.prepare(
+        "UPDATE ag_annotations SET status = 'dismissed', resolution = ?, updated_at = ? WHERE id = ? AND status = ? AND updated_at = ? AND payload = ? AND replies = ? AND comment IS ? RETURNING *",
+      ).bind("Cleared by " + (asking || owner || "the reviewer") + ".", ts, row.id, row.status, row.updated_at, row.payload, row.replies, row.comment).first();
+      if (!fresh) return apiError("note changed", 409);
       await touchSession(env, row.session_id, ts);
-      const fresh = await env.DB.prepare("SELECT * FROM ag_annotations WHERE id = ?").bind(row.id).first();
       const view = annotationView(fresh);
       onEvent?.("annotation", { action: "cleared", sessionId: row.session_id, annotation: view });
       // `ok` kept from when this answered `{ ok: true }`; the toolbar only checks the status.
-      return json({ ...view, ok: true });
+      return json({ ...view, ok: true, ...(reversible ? rememberAction(row,fresh) : {}) });
     }
 
     if (method === "PATCH") {
       if ((row.author ?? "reviewer") !== "reviewer") return apiError("agent feedback is read-only", 403);
       if (["resolved", "dismissed"].includes(row.status)) return apiError("feedback is already closed", 409);
       const body = objectBody(await request.json().catch(() => ({})));
+      reversible ||= !remote && body.offerUndo===true;
       // Only the reviewer-owned fields. `status` is absent on purpose: a viewer
       // editing their note must not be able to mark it resolved, and the toolbar
       // re-syncing a locally-stale copy must not silently reopen it either.
@@ -1183,13 +1216,12 @@ async function route({ request, remote = false, env, site, token, rest, json, ap
       if (!sets.length) return json(annotationView(row));
       sets.push("updated_at = ?");
       binds.push(body.reattach ? Math.max(ts, row.updated_at + 0.001) : ts, row.id);
-      const guard = body.reattach || body.removeReplay === true ? " AND updated_at = ? AND payload = ? AND status = ?" : "";
-      if (guard) binds.push(row.updated_at, row.payload, row.status);
-      const saved = await env.DB.prepare(`UPDATE ag_annotations SET ${sets.join(", ")} WHERE id = ?${guard}`).bind(...binds).run();
-      if (guard && !saved.changes) return apiError("note changed", 409);
+      const guard = reversible || body.reattach || body.removeReplay === true ? " AND updated_at = ? AND payload = ? AND status = ? AND replies = ? AND comment IS ?" : "";
+      if (guard) binds.push(row.updated_at, row.payload, row.status, row.replies, row.comment);
+      const fresh = await env.DB.prepare("UPDATE ag_annotations SET " + sets.join(", ") + " WHERE id = ?" + guard + " RETURNING *").bind(...binds).first();
+      if (!fresh) return apiError("note changed", 409);
       await touchSession(env, row.session_id, ts);
-      const fresh = await env.DB.prepare("SELECT * FROM ag_annotations WHERE id = ?").bind(row.id).first();
-      return json(annotationView(fresh));
+      return json({...annotationView(fresh),...(reversible && (body.reattach || typeof body.comment==='string') ? rememberAction(row,fresh):{})});
     }
 
     return apiError("method not allowed", 405);

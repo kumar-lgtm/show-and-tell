@@ -15,6 +15,12 @@
  * refuses leaves them in the field with the reason, and a press elsewhere on
  * the page is refused while there are any.
  */
+import { finishSingle } from '../keyboard.js';
+import { watchEditor } from './placement.js';
+import { objectSample } from '../object-check.js';
+import { restoreCamera } from '../return.js';
+import { timeline,playhead,seekMoment,pointedPlayhead } from '../playhead.js';
+import { describeView } from '../view-summary.js';
 import { saveWriting } from '../note-draft.js';
 import { h, ICON } from './dom.js';
 import { HOOK, POPUP } from './hooks.js';
@@ -49,20 +55,26 @@ export function placeBeside(r, size, view) {
   return null;
 }
 
-export function createComposer({ root, flow, outline, contextFor = () => null, page = () => '', onAdd, onMove, onSave, onDelete, onInbox, onTarget, say = () => {} }) {
+export function createComposer({ root, flow, outline, contextFor = () => null, page = () => '', onAdd, onMove, onSave, onDelete, onInbox, onTarget, rememberPress, say = () => {} }) {
   let now = null; // what the box on screen is about
 
   const draftOf = (about, editing) => window.__SAT_NOTE_DRAFT__?.(about, editing) ?? (editing ? about.comment : '');
   /** What was on the page as the target was chosen: read then, not at Add. */
-  const aim = (t) => { const reviewContext = t.targetElement && contextFor(t.targetElement); return { ...t, url: location.href, page: page(), ...(reviewContext ? { reviewContext } : {}) }; };
+  const aim = (t) => {
+    if(t.three&&contextFor){
+      const size=objectSample(t.targetElement,t.three);
+      if(size)t={...t,three:{...t.three,...size}};
+    }
+    const reviewContext = t.targetElement && contextFor(t.targetElement); return { ...t, url: location.href, page: page(), ...(reviewContext ? { reviewContext } : {}) }; };
 
   function close() {
     if (!now) return false;
     if (now.orbiting) flow.set({usePage:false,paused:now.wasPaused});
     if (now.held) holdTarget(now.held, false);
     if (!now.move && now.field) saveWriting(now.about, now.editing, null);
-    now.box.remove(); outline.clear('target'); outline.clear('preview'); now = null;
+    now.layout?.stop(); now.box.remove(); outline.clear('target'); outline.clear('preview'); now = null;
     flow.set({ composing: false });
+    finishSingle();
     return true;
   }
   const words = () => now?.field?.value.trim() || '';
@@ -74,6 +86,11 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
     return close();
   }
 
+  function visibleAt(el, snap) {
+    if(!snap)return false;
+    if(el && (!el.getClientRects().length || el.checkVisibility?.({opacityProperty:true,visibilityProperty:true}) === false))return false;
+    return !(snap.within||[]).some(c=>c.start>snap.time || c.end<=snap.time);
+  }
   function draw() {
     const { about, steps, scrolled } = now, { rects, drawn, targetElement } = now.over || about;
     if (targetElement && partOf(about)) outline.object('target', targetElement, partOf(about));
@@ -86,6 +103,56 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
     if (orbit) orbit.hidden = !about.three || !!window.__SAT_GAME__;
     now.what.textContent = about.label || about.element || 'This page';
     now.what.title = now.what.textContent;
+    const summary=now.box.querySelector('.sat-context');
+    summary.textContent=describeView(about);
+    summary.hidden=!summary.textContent;
+    const options=now.box.querySelector('.sat-focus');
+    options.replaceChildren();
+    if(about.three&&!now.editing&&now.field){
+      const t=about.three;
+      for(const focus of ['object','material','texture']){
+        if(focus!=='object'&&!t[focus])continue;
+        const button=h('button',{type:'button','aria-pressed':String((t.focus||'object')===focus),
+          title:t[focus]||'Whole object',onclick:()=>{
+            if(focus==='object')delete t.focus;else t.focus=focus;
+            for(const b of options.children)b.setAttribute('aria-pressed',String(b===button));
+            summary.textContent=describeView(about)+(t.focus?' · '+t[t.focus]:'');
+            now.field.focus({preventScroll:true});
+          }},focus[0].toUpperCase()+focus.slice(1));
+        options.append(button);
+      }
+    }else if(now.field&&!now.editing&&!now.move&&!now.over){
+      const clock=timeline(), fps=clock?.fps?.();
+      const known=Number.isFinite(fps)&&fps>=1&&fps<=240;
+      const rate=known?fps:10;
+      if(clock&&Number.isFinite(clock.time())&&clock.source!=='media'){
+        const when=t=>Number(t.toFixed(3))+' s';
+        const out=h('span',{},when(clock.time()));
+        const current=now;
+        const shift=async direction=>{
+          if(now!==current||current.busy)return;
+          current.busy=true;
+          try{
+            const next=Math.max(0, known ? (Math.floor(clock.time()*rate+rate*.0005)+direction)/rate : clock.time()+direction/rate);
+            const result=await seekMoment(next,{wait:0});
+            if(current!==now)return;
+            const snap=playhead(targetElement);
+            if(!result.ok||result.unsettled||!snap||Math.abs(next-snap.time)>.51/rate||!visibleAt(targetElement,snap)){
+              why('This frame or layer is unavailable. Choose another frame.');current.badFrame=true;ready();return;
+            }
+            why('');current.badFrame=false;ready();
+            about.playhead=snap;
+            if(contextFor&&targetElement)about.reviewContext=contextFor(targetElement);
+            out.textContent=when(snap.time);
+            summary.textContent=describeView(about);summary.hidden=!summary.textContent;
+          }catch{if(current===now){why('Could not step this timeline.');current.badFrame=true;ready();}}
+          finally{current.busy=false;}
+        };
+        options.append(h('button',{type:'button',onclick:()=>shift(-1)},known?'Previous frame':'−0.1 s'),out,h('button',{type:'button',onclick:()=>shift(1)},known?'Next frame':'+0.1 s'));
+      }
+    }
+    options.hidden=!options.childElementCount;
+    now.layout?.update();
     now.pick?.setAttribute('aria-label', `Choose target: ${now.what.textContent}`);
     if (!steps) return;
     const [out, back] = now.stepButtons, up = steps[now.at + 1], down = steps[now.at - 1];
@@ -119,24 +186,20 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
       now.held = node(el);
     }
     if (!now.move) saveWriting(now.about,false,null);
+    const stepped = now.about.playhead || now.badFrame;
     now.about = aim(targetOf(el, at));
+    if(stepped){
+      const snap=playhead(node(el));
+      now.badFrame=!visibleAt(node(el),snap);
+      if(!now.badFrame)now.about.playhead=snap;
+      why(now.badFrame?'This layer is unavailable here. Choose another frame.':'');
+    }
     if (!now.move) saveWriting(now.about,false,now.field.value);
     onTarget?.(node(el), at);
     // The draft follows the target, so Esc and a click there find these words again.
     const had = !now.move && draftOf(now.about, false);
     if (had && had !== now.field.value) now.field.value = [now.field.value.trim(), had].filter(Boolean).join('\n\n');
     draw(); ready();
-    // A button can have room below it inside the card. When the reviewer
-    // chooses that card, clear the whole target while keeping the caret.
-    const target = rectOf(node(el), partOf(el)), editor = now.box.getBoundingClientRect();
-    if (target.right > editor.left && target.left < editor.right &&
-        target.bottom > editor.top && target.top < editor.bottom) {
-      const spot = placeBeside(target, editor, { width: innerWidth, height: innerHeight });
-      if (spot) {
-        now.box.style.left = spot.left + 'px';
-        now.box.style.top = spot.top + 'px';
-      }
-    }
     now.status.textContent = `Now on ${now.about.label}. ${to + 1} of ${now.steps.length}.`;
   }
 
@@ -240,11 +303,11 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
     rows[all.indexOf(current)].focus();
   }
 
-  function ready() { now?.primary?.setAttribute('aria-disabled', String(!words())); }
+  function ready() { now?.primary?.setAttribute('aria-disabled', String(!words()||now.badFrame)); }
   function why(text) { now.why.textContent = text; now.why.hidden = !text; }
 
   async function submit() {
-    if (!now || now.busy || now.orbiting) return;
+    if (!now || now.busy || now.orbiting || now.badFrame) return;
     const comment = now.field.value.trim(), it = now;
     if (!comment) { it.field.focus(); return; }
     // Our film, game and picture layers read the open box: hand over first, close after.
@@ -260,6 +323,33 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
     finally { it.busy = false; it.box.removeAttribute('aria-busy'); }
   }
 
+  function discard(){
+    if(!now || now.busy)return;
+    const {about,field,editing,place,over}=now;
+    const draft=changed()&&!now.box.querySelector('[data-keep]')?field.value:'';
+    const restore=rememberPress?.();
+    const moment=draft&&!editing&&(about.playhead||pointedPlayhead(about));
+    close();
+    if(draft)window.__SAT_REVIEW__?.offerUndo('Draft discarded',async()=>{
+      if(now || about.targetElement?.isConnected === false || (about.page && about.page !== page())) throw Error();
+      if(moment){
+        const result=await seekMoment(moment.time,{wait:0,playhead:moment});
+        if(now || !result.ok || result.unsettled)throw Error();
+        about.playhead=moment;
+      }
+      if(!editing&&about.three){
+        const restored=await restoreCamera(about,()=>!now);
+        if(now || restored===false)throw Error();
+      }
+      if(now || (about.page&&about.page!==page()))throw Error();
+      flow.set({open:true,usePage:false,arranging:false,settings:false});
+      restore?.();
+      open({about,place,over,as:editing?'edit':'new',recovered:true});
+      now.field.value=draft;
+      saveWriting(about,editing,draft);
+      ready();
+    });
+  }
   function keys(e) {
     if (e.isComposing || e.keyCode === 229) return;
     if (e.altKey && !e.metaKey && !e.ctrlKey && now?.steps && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); step(e.key === 'ArrowUp' ? 1 : -1); return; }
@@ -276,7 +366,7 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
    * @param {'new'|'edit'|'read'} [o.as]
    * @param {string} [o.reason]    why it can only be read
    */
-  function open({ about, move, element, objects = [], points, choice = null, place = { x: innerWidth / 2, y: innerHeight / 3 }, over = null, as = 'new', by = '', reason = '' }) {
+  function open({ recovered=false, about, move, element, objects = [], points, choice = null, place = { x: innerWidth / 2, y: innerHeight / 3 }, over = null, as = 'new', by = '', reason = '' }) {
     close();
     let steps = element && as === 'new' ? ladder(element) : null;
     if (steps && !steps.length) steps.push(document.body);
@@ -295,7 +385,7 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
     }
     const held = about.targetElement || over?.targetElement;
     if (held) holdTarget(held, true);
-    if (as === 'new') about = aim(about);
+    if (as === 'new' && !recovered) about = aim(about);
     const editing = as === 'edit', reading = as === 'read';
 
     const what = h('span', { class: 'sat-what', id: 'sat-what' });
@@ -321,11 +411,20 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
         box.toggleAttribute('data-orbiting',now.orbiting);
         orbit.textContent = now.orbiting ? 'Return to note' : 'Move view';
         orbit.setAttribute('aria-pressed',String(now.orbiting));
-        if (!now.orbiting) { draw(); field.focus({preventScroll:true}); }
+        if (!now.orbiting) {
+          const it=now;
+          restoreCamera(it.about,()=>now===it&&!it.orbiting).then(ok=>{
+            if(now===it&&!it.orbiting){
+              if(ok===false)why('View unavailable. The note still targets the original object.');
+              it.layout?.update();
+            }
+          });
+          draw();field.focus({preventScroll:true});
+        }
       }},'Move view');
     const box = h('div', { ...POPUP, class: 'sat-note' + (flow.state.theme === 'light' ? ' ' + HOOK.light : ''), role: 'dialog', 'aria-label': reading ? 'Note' : editing ? 'Edit comment' : 'Comment', onkeydown: keys },
       h('div', { class: 'sat-about' }, pick || what, steps && h('span', { class: 'sat-steps', role: 'group', 'aria-label': 'What the note is about' }, stepButtons)),
-      orbit,
+      h('div',{class:'sat-context',hidden:true}), h('div',{class:'sat-focus',hidden:true}), orbit,
       by && h('p', { class: 'sat-why' }, by),
       about.selectedText && h('blockquote', { class: 'sat-quote' }, about.selectedText),
       reading ? h('p', { class: 'sat-said' }, about.comment || '') : field,
@@ -335,22 +434,19 @@ export function createComposer({ root, flow, outline, contextFor = () => null, p
       h('div', { class: `sat-actions` },
         editing && h('button', { type: 'button', class: 'sat-delete', onclick: () => { const it = now; if (it && !it.busy) work(it, () => onDelete(about), 'delete'); } }, 'Delete'),
         inbox,
-        h('button', { type: 'button', class: HOOK.cancel, onclick: close }, reading ? 'Close' : 'Cancel'),
+        h('button', { type: 'button', class: HOOK.cancel, onclick: discard }, reading ? 'Close' : 'Cancel'),
         primary));
     now = { about, move, over, held, objects, points, behind, steps, pressed, first, layers: choice?.list || null, pick, list: null, previewed: null, at, place, editing, box, field, what, status, why: whyLine, primary, stepButtons, scrolled: scrollY };
     if (move) { field.value = move.note.comment; field.readOnly = true; field.dataset.move = ''; } else if (field) field.value = draftOf(about, editing);
     root.append(box);
     draw(); ready();
-    const { rects, drawn, targetElement } = over || about;
-    const r = rects ? rects.at(-1) : drawn ? { left: drawn.x, top: drawn.y - scrollY, right: drawn.x + drawn.width, bottom: drawn.y - scrollY + drawn.height } : targetElement && onPage(targetElement) ? rectOf(targetElement, partOf(about)) : null;
-    const size = { width: box.offsetWidth, height: box.offsetHeight }, view = { width: innerWidth, height: innerHeight };
     if (steps) now.anchor = pageRect(node(pressed[first]));
-    const spot = (r && placeBeside({ left: Math.max(r.left, 0), right: r.right ?? r.left + r.width, top: r.top, bottom: r.bottom ?? r.top + r.height }, size, view)) || placeBeside({ left: place.x, right: place.x, top: place.y, bottom: place.y }, size, view) || { left: EDGE, top: EDGE };
-    const bar = root.querySelector('.sat-shell')?.getBoundingClientRect();
-    if(bar && spot.left+size.width>bar.left && spot.left<bar.right &&
-        spot.top+size.height>bar.top-GAP && spot.top<bar.bottom+GAP && bar.top-GAP-size.height>=EDGE)
-      spot.top=bar.top-GAP-size.height;
-    box.style.left = spot.left + 'px'; box.style.top = spot.top + 'px';
+    now.layout=watchEditor(box,()=>{
+      const {rects,drawn,targetElement}=over||now.about;
+      if(rects)return rects.at(-1);
+      if(drawn)return {left:drawn.x,top:drawn.y-scrollY,width:drawn.width,height:drawn.height};
+      if(targetElement && onPage(targetElement))return rectOf(targetElement,partOf(now.about));
+    },place,root.querySelector('.sat-shell'));
     flow.set({ composing: true });
     if (choice?.showLayers && pick) { list(); return true; }
     (field || box.querySelector('.' + HOOK.cancel)).focus({ preventScroll: true });

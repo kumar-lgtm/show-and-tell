@@ -58,7 +58,7 @@ export function namePopup(el) {
 let clampTimer = 0;
 function watchPopups() {
   if (clampTimer || typeof setInterval !== "function") return;
-  clampTimer = setInterval(() => { for (const el of document.querySelectorAll("[data-annotation-popup]")) { clampPopup(el); namePopup(el); } }, 120);
+  clampTimer = setInterval(() => { for (const el of document.querySelectorAll("[data-annotation-popup]")) { if (!el.matches("#sat-root .sat-note")) clampPopup(el); namePopup(el); } }, 120);
 }
 
 let installed = null;

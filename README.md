@@ -15,10 +15,17 @@ https://github.com/user-attachments/assets/0d701b98-2316-4212-ab39-d03d41027506
 
 [Watch on the web](https://www.braveenkumar.com/?project=show-and-tell#sandbox) · The demo uses the CLI and a local script to apply the changes between shots.
 
-**New in 0.7.0** · Review an interaction, a slide or a 3D object. Hold a
-target on a touchscreen to see its layers. Use **Move view** to look around
-while keeping a 3D comment open. [Record](docs/interactive-review.md#record-an-interaction)
-lets you trim up to ten seconds of movement into a local sequence of frames.
+**New in 0.8.0** · Hold **C** from the closed toolbar and click to leave one
+comment. Release C and finish the note to give the project its controls back.
+A tap on C keeps Comment open. On touchscreens, hold a target to inspect
+its layers. The comment box makes room for the selected point and follows
+the available space as the keyboard opens.
+
+Use [Move view](docs/interactive-review.md#choose-a-layer) to look around
+a 3D object mid-comment. On supported camera decks, return to the original
+angle and compare the object's projected size after an edit. On a timeline,
+step through frames. For hard-to-catch interactions, [keep the last five
+seconds](docs/interactive-review.md#record-an-interaction) and trim the result.
 
 [Jump to location](docs/interactive-review.md#reopening-the-right-view) can
 restore supported slide, camera and page controls automatically. It still
@@ -1038,6 +1045,18 @@ installed elsewhere. `SHOW_AND_TELL_SCREENSHOTS` saves the review captures to a
 directory. The browser checks cover immediate saves, delayed naming, clearing
 only your notes, question panels, failed saves, connection recovery and touch
 controls at 320, 360, 390 and 820 wide. They are skipped in the default suite.
+
+To run the tests and scans on your own computer instead of GitHub:
+
+```bash
+pnpm ci:local                  # build, tests on Node 22 and 24, Chromium, security scan
+pnpm ci:local --only node      # one group: node, browser or security
+```
+
+It needs Node 22 and 24 (nvm or fnm), ripgrep, ffmpeg and uv, and downloads
+Playwright, Chromium and the scanner's rules the first time. It tests the folder
+as it is, including uncommitted changes. It doesn't cover Linux or CodeQL; it
+scans with Semgrep's community rules.
 
 The browser script is built from local modules. Run `pnpm build` before
 testing a source change. Use `git diff --exit-code -- dist` after a rebuild

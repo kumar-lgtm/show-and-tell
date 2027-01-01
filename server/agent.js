@@ -135,6 +135,14 @@ export function openProject(rawName, { src = process.cwd(), create = false } = {
     // Scene objects are found by what the source calls them.
     const object = a.three || a.game?.object || (a.surface && { names: [a.surface.label, a.surface.id], color: a.surface.color });
     for (const n of [...(object?.names || [])].reverse()) { const list = n.length >= 3 ? hits(n) : []; if (list.length) { rows.push(['find', `${fmt(list)} (“${n}”)`]); break; } }
+    if(object && !rows.length){
+      const ids=[object.corner,object.id,object.texture,...(object.names||[]).slice().reverse().map(n=>n.replace(/ card$/i,'')),object.material];
+      for(const n of ids){
+        if(typeof n!=='string'||n.length<4||/^(?:batch-|Part |Colour map|ShaderMaterial|Mesh.*Material)/i.test(n))continue;
+        const list=hits(n,{loose:true});
+        if(list.length){rows.push(['possible source',fmt(list)+' ('+n+')']);break;}
+      }
+    }
     // Nothing named: the colour it was given in the code is often the only trace.
     const paint = object?.color?.slice(1);
     if (paint && !rows.length && !/^(.)\1{5}$/.test(paint)) { const list = hits(paint, { loose: true }); if (list.length) rows.push(['find', `${fmt(list)} (its colour, ${paint})`]); }

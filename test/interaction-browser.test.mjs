@@ -83,5 +83,18 @@ test('Record, trim, attach and scrub an interaction after reload', {
     await p.getByRole('dialog',{name:'Record interaction'}).getByRole('button',{name:'Discard'}).click();
     assert.equal(await p.evaluate(()=>!!window.__SAT_DRAW__?.afterDraw),false);
   }
+  await button('Record interaction').click();
+  await button('Roll layout').click();
+  await p.waitForTimeout(780);
+  await button('Keep last 5 s').click();
+  await button('Attach to note').click();
+  await p.reload();
+  await p.locator('.sat-shell.collapsed').click();
+  await button('More tools').click();
+  await p.getByRole('menuitem',{name:'Record interaction'}).click();
+  await button('Review saved frames').click();
+  await p.getByRole('slider',{name:'Review recording'}).waitFor();
+  await p.getByRole('dialog',{name:'Record interaction'}).getByRole('button',{name:'Discard'}).click();
+  assert.equal(await p.evaluate(()=>Object.keys(sessionStorage).some(k=>k.startsWith('sat-trim:'))),false);
   assert.deepEqual(errors,[]);
 });

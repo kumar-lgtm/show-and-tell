@@ -1,6 +1,7 @@
 // A jump is a request to find this target again. Never run a selector, key
 // sequence or navigation supplied by a note. Only use the page's own view
 // contract and independently recognized, unambiguous presentation controls.
+import { objectSample, compareObjects } from './object-check.js';
 import { groupMatches } from './reference.js';
 import { cleanView, viewTools } from '../server/view.js';
 import { cleanReplay, replayControls } from '../server/replay.js';
@@ -67,6 +68,8 @@ export function reviewSurface(){
     if (c?.restore && tools.cleanStep(c.state?.())) return {name:c===window.__SHOW_AND_TELL__?.view?'Project view':c.kind,hint:'Jump can reopen a saved view.'};
   }catch{}
   if(window.__SAT_VIEW_CONTROLLER__)return {name:'Controller unavailable',hint:'Check the name and slide index.'};
+  if(document.querySelector('#storybook-root, #storybook-docs'))return {name:'Storybook',hint:'Check this story and its active controls.'};
+  if(document.querySelector('main [contenteditable=true],.ProseMirror[contenteditable=true],[role=textbox][contenteditable=true]'))return {name:'Editor',hint:'Use Comment for feedback. Hold Space to type in the editor.'};
   if(document.querySelector('canvas'))return {name:'Canvas',hint:'Select a named object or a point.'};
   if(document.querySelector('video,audio'))return {name:'Media',hint:'Save the current playback time.'};
   return {name:'Page',hint:'Hold a target to see its layers.'};
@@ -120,6 +123,12 @@ async function restoreStep(win, raw, active) {
     await Promise.race([Promise.resolve(restore),sleep(2700)]);
   } finally {running=false;}
   return waitFor(matches, active, 700);
+}
+export async function restoreCamera(note, active) {
+  const win=note.targetElement?.ownerDocument?.defaultView;
+  const step=note.reviewContext?.returnPoint?.step||note.reviewContext?.view?.step;
+  if(!win||!Number.isInteger(step?.slide)||!Number.isInteger(step.x)||!Number.isInteger(step.y))return;
+  try{return await restoreStep(win,step,active);}catch{return false;}
 }
 const validSlide = s => Array.isArray(s?.at) && s.at.length <= 3 && s.at.every(x => Number.isInteger(x) && x >= -1 && x <= 10000);
 let release = () => {};
@@ -197,6 +206,7 @@ export async function returnToNote(a, active, local) {
   if (!active()) return {};
   const held = view?.motion && holdMotion(el,view.motion);
   const confirmed=!!(view?.target && (partOf(a) || wanted?.image || wanted?.title || view.step || a.playhead || context?.group));
-  return { el, confirmed, hint: held ? 'Animation held briefly at your note.' : held === false ? 'Target found. Check the animation timing.' :
-    !partOf(a) && el.localName === 'canvas' ? 'Canvas position only. Drag a region for more detail.' : '' };
+  const comparison=a.three && compareObjects(a.three,objectSample(el,a.three));
+  return { el, confirmed, hint:comparison || (held ? 'Animation held briefly at your note.' : held === false ? 'Target found. Check the animation timing.' :
+    !partOf(a) && el.localName === 'canvas' ? 'Canvas position only. Drag a region for more detail.' : '') };
 }

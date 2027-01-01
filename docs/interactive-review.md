@@ -62,6 +62,18 @@ that control. Use an empty attribute only if the entire control needs its keys.
 A host can set `keys: { launcher: false, alias: false }` before the toolbar loads.
 A saved reviewer preference takes precedence.
 
+### Leave one comment
+
+With Review closed and quick keys enabled, hold **C** for a third of a second.
+Click a target, release C, write the comment and press Enter. Review closes
+when the note closes. Let go before clicking to cancel. Tap C to leave
+Review open. These keys stay with editors, text fields and games.
+
+When **Undo** appears, use it within 12 seconds to recover a canceled draft
+or reverse a single edit, move or deletion of a pending local comment.
+A later update prevents the older action from overwriting it. Bulk clears,
+shared reviews and already handled notes have no recovery guarantee.
+
 ## Choose a layer
 
 Tap to comment or hold for about half a second and release to compare layers.
@@ -71,6 +83,24 @@ note, **Move view** lets the page handle the pointer while you look around.
 holds supported animations and canvases separately. Resume motion to inspect
 a moving scene. On presentations and timelines, **More** also has Talk and
 Tweak. The compact toolbar keeps these modes in its mode picker.
+
+Hold a picture on a touchscreen to magnify the detail under your finger.
+For a supported Three.js object, the inset shows the projected outline and
+the point you pressed. Release to choose the layer. Rotate the device while
+typing to make room for the draft. When several layers overlap you can also
+choose a parent or child with Alt and the up or down arrow.
+
+Choose **Material** or **Texture** when the selected object exposes one.
+These labels travel with the comment. Jump can measure changes in projected
+width, height and position when the camera and canvas size still match.
+It measures the outline in the frame. Perspective, depth, lighting and
+whether the result looks right still need your judgment. Missing or
+duplicated object identities can require a new selection.
+
+On a seekable timeline, use **Previous frame** or **Next frame** to adjust
+the moment before saving. When there is no usable frame rate, the controls
+move by a tenth of a second. If the target leaves the scene, step back to a
+visible frame or select a different layer.
 
 ## Record an interaction
 
@@ -87,6 +117,13 @@ and **Set end**, then **Attach to note** and select the target. Discard
 unwanted frames before adding the note. The Inbox shows the selected interval
 and a scrubber. Up to 12 sampled frames are saved as one JPEG sheet. This
 is an illustration of the interaction. Jump never plays the actions back.
+
+For a moment you cannot predict, choose **Roll layout** or **Roll canvas**.
+While active, only the last five seconds stay in memory. Use **Keep last 5 s**
+and trim as usual. Rolling stops after one minute or when you leave the page.
+Once you choose **Attach to note**, a reload on the same origin, project,
+page and tab can recover the selected frames for up to 15 minutes. Reopen
+Record and choose **Review saved frames** to check and attach them again.
 
 The tab can temporarily hold the sheet while the comment saves. Stay on the
 same preview until saving finishes. The local feedback command prints the

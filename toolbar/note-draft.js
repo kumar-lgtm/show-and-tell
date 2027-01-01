@@ -66,7 +66,7 @@ export function closeNote() {
     const say = window.__SAT_REVIEW__?.say;
     say?.(open.editing ? 'Draft kept. Open the note again to go on.' : canReopen(open.about) ? `Draft kept. ${backKey() ? `Press ${backKey()}` : 'Choose Comment'} to go on.` : 'Draft kept. Click the same place to go on.');
   }
-  cancel.click();
+  cancel.dataset.keep='';cancel.click();
   return true;
 }
 let backKey = () => '';

@@ -189,6 +189,27 @@ function takesBack(e) {
 }
 
 /** What a key is, with nothing done about it. */
+// A quick tap keeps Comment open. A deliberate hold from the closed
+// launcher lends the page to Review for just one note.
+let single=null, waitingKey=null, singleTimer;
+function armSingle(id){
+  const native=window.__SAT_NATIVE__;
+  if(!native?.flow.state.open||native.flow.state.composing)return;
+  waitingKey=id;
+  clearTimeout(singleTimer);
+  singleTimer=setTimeout(()=>{
+    if(waitingKey!==id||!held.has(id)||!native.flow.state.open||native.usingPage||native.flow.state.composing)return;
+    single=id;
+    native.root.dataset.single='true';
+  },320);
+}
+export function finishSingle() {
+  if (!single) return;
+  single=null;
+  const native=window.__SAT_NATIVE__;
+  if(native)delete native.root.dataset.single;
+  if(native?.flow.state.open && !native.flow.state.composing)toggle();
+}
 function decide(e) {
   const id = idOf(e), before = held.get(id);
   if (e.type !== 'keydown') return before || PASS;
@@ -216,8 +237,12 @@ function decide(e) {
   if (s && !review && !ours && !text && bare && !handled && !e.repeat && quickKeys() && !recording()) {
     const action = actionFor(e, settings.map);
     if (commands.canStart?.(action) && !dialogUp()) return { kind: 'claim', action, run() {
-      if (!expanded(s)) toggle();
-      if (expanded(s)) commands[action]();
+      const start=!expanded(s);
+      if(start)toggle();
+      if(expanded(s)){
+        commands[action]();
+        if(start&&action==='comment')armSingle(id);
+      }
     } };
   }
   if (review && !text && bare && !handled && holds(e)) return { kind: 'claim', run: startHold };
@@ -253,6 +278,8 @@ function onlyTheBrowser(e) {
 function onKey(e, framed = false) {
   if (lease && e.type === 'keydown' && takesBack(e)) endHold();
   const v = decide(e), id = idOf(e);
+  if(waitingKey===id&&e.type==='keyup')waitingKey=null;
+  if(single===id && e.type==='keyup' && !window.__SAT_NATIVE__?.flow.state.composing && !pointing)finishSingle();
   if (e.type === 'keyup') held.delete(id);
   // Not a repeat: one of a key the project is holding is hidden in a note, but its release is still the project's.
   else if (e.type === 'keydown' && !e.repeat) { if (v === PASS) held.delete(id); else held.set(id, { claim: CLAIM, stop: STOP, hide: HIDE }[v.kind]); }
@@ -392,17 +419,25 @@ function endHold() {
 }
 /** Another window, or a frame we can't hear, has the keyboard: the release would be missed. */
 function lostFocus() {
-  if (!lease) return;
+  if (!lease && !waitingKey && !single) return;
   const a = deepFocus();
-  if (!document.hasFocus() || isFrame(a) && !inside(a)) { held.clear(); endHold(); }
+  if (!document.hasFocus() || isFrame(a) && !inside(a)) {
+    held.clear(); endHold(); waitingKey=null; pointing=false;
+    if(!window.__SAT_NATIVE__?.flow.state.composing)finishSingle();
+  }
 }
 /** A press begun on the page is finished there, even when Space is let go first. In the page and in each frame. */
 function watchPress(view) {
   const down = (e) => { if (inChrome(e)) endHold(); pointing = true; };
-  const up = () => { pointing = false; if (lease?.up) setTimeout(() => { if (lease?.up && !pointing) endHold(); }, 0); }; // after its click
+  const up = () => {
+    pointing = false;
+    if(single) setTimeout(()=>{
+      if(single && !held.has(single) && !pointing && !window.__SAT_NATIVE__?.flow.state.composing)finishSingle();
+    },0);
+    if (lease?.up) setTimeout(() => { if (lease?.up && !pointing) endHold(); }, 0); }; // after its click
   const focus = (e) => { tapped = pointing ? e.composedPath()[0] : null; };
   const blur = () => setTimeout(lostFocus, 0);
-  const gone = () => { pointing = false; endHold(); };
+  const gone = () => { waitingKey=null;pointing = false; endHold();if(!window.__SAT_NATIVE__?.flow.state.composing)finishSingle(); };
   const on = [['pointerdown', down], ['pointerup', up], ['pointercancel', up], ['focusin', focus], ['blur', (e) => { if (e.target === view) blur(); }], ['pagehide', gone]];
   for (const [t, fn] of on) view.addEventListener(t, fn, true);
   return () => { for (const [t, fn] of on) view.removeEventListener(t, fn, true); };
